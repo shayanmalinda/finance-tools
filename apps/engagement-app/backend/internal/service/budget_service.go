@@ -187,6 +187,10 @@ func (s *BudgetService) dropCache() {
 	s.held.summary.clear()
 }
 
+// DropCache is dropCache for callers outside the package: the finance area
+// calls it after an invoice or payment changes what a trip costs.
+func (s *BudgetService) DropCache() { s.dropCache() }
+
 func (s *BudgetService) years(ctx context.Context) ([]engagemententity.BudgetYear, error) {
 	return budgetRef(ctx, s, "years", func() ([]engagemententity.BudgetYear, error) { return s.entity.BudgetYears(ctx) })
 }
