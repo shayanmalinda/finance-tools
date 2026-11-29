@@ -6,3 +6,6 @@ CREATE TABLE IF NOT EXISTS travelapp.budget_line_holder (
   email VARCHAR(255) NOT NULL,
   PRIMARY KEY (line_id, email)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
+
+-- Developer Platform: the Tooling sub-team of Corporate Engineering.
+INSERT INTO travelapp.budget_team_rule (business_unit, department, team, line_code) SELECT 'CORPORATE', 'ENGINEERING', 'TOOLING', 'RND_DEV_PLATFORM' FROM DUAL WHERE NOT EXISTS (SELECT 1 FROM travelapp.budget_team_rule WHERE business_unit <=> 'CORPORATE' AND department <=> 'ENGINEERING' AND team <=> 'TOOLING');
