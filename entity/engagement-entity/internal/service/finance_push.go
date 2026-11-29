@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/apierror"
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/audit"
@@ -237,7 +238,9 @@ func (s *financeService) PushInvoice(ctx context.Context, id int, actor string) 
 	sctx, cancel := s.settleCtx(ctx)
 	defer cancel()
 	defer func() { s.auditPush(sctx, "invoice", strconv.Itoa(id), actor, "push", out, err) }()
+	t0 := time.Now()
 	found, err := s.ns.LookupPurchaseOrders(sctx, inv.InvoiceNumber)
+	slog.InfoContext(sctx, "push step", "step", "lookup", "invoice", inv.InvoiceNumber, "duration_ms", time.Since(t0).Milliseconds())
 	if err != nil {
 		slog.ErrorContext(sctx, "netsuite lookup before push failed", "invoice", inv.InvoiceNumber, "err", err)
 		if rerr := s.repo.ReleaseInvoicePush(sctx, id, actor); rerr != nil {
@@ -252,7 +255,9 @@ func (s *financeService) PushInvoice(ctx context.Context, id int, actor string) 
 		res.Message = financeMsg("Already in NetSuite; marked as pushed without pushing again.")
 		return res, nil
 	}
+	t0 = time.Now()
 	poID, err := s.ns.CreatePurchaseOrder(sctx, po)
+	slog.InfoContext(sctx, "push step", "step", "create", "invoice", inv.InvoiceNumber, "duration_ms", time.Since(t0).Milliseconds())
 	if err != nil {
 		slog.ErrorContext(sctx, "netsuite purchase order push failed", "invoice", inv.InvoiceNumber, "err", err)
 		if ferr := s.repo.FailInvoicePush(sctx, id, actor, err.Error()); ferr != nil {
@@ -466,7 +471,9 @@ func (s *financeService) PushPayment(ctx context.Context, perDiemNumber string, 
 	case !strings.EqualFold(status, domain.PaymentNSPending):
 		return financeSkip(res, "Only pending payments can be pushed."), nil
 	}
+	tb := time.Now()
 	vb, msg, err := s.buildVendorBill(ctx, p, *req.Employee)
+	slog.InfoContext(ctx, "push step", "step", "build", "perDiemNumber", perDiemNumber, "duration_ms", time.Since(tb).Milliseconds())
 	if err != nil {
 		return domain.FinancePushResult{}, err
 	}
@@ -499,7 +506,9 @@ func (s *financeService) PushPayment(ctx context.Context, perDiemNumber string, 
 		}
 		return financeSkip(res, msg), nil
 	}
+	t0 := time.Now()
 	found, err := s.ns.LookupVendorBills(sctx, perDiemNumber)
+	slog.InfoContext(sctx, "push step", "step", "lookup", "perDiemNumber", perDiemNumber, "duration_ms", time.Since(t0).Milliseconds())
 	if err != nil {
 		slog.ErrorContext(sctx, "netsuite lookup before push failed", "perDiemNumber", perDiemNumber, "err", err)
 		if rerr := s.repo.ReleasePaymentPush(sctx, p.ID, req.UpdatedBy); rerr != nil {
@@ -514,7 +523,9 @@ func (s *financeService) PushPayment(ctx context.Context, perDiemNumber string, 
 		res.Message = financeMsg("Already in NetSuite; marked as pushed without pushing again.")
 		return res, nil
 	}
+	t0 = time.Now()
 	vbID, err := s.ns.CreateVendorBill(sctx, vb)
+	slog.InfoContext(sctx, "push step", "step", "create", "perDiemNumber", perDiemNumber, "duration_ms", time.Since(t0).Milliseconds())
 	if err != nil {
 		slog.ErrorContext(sctx, "netsuite vendor bill push failed", "perDiemNumber", perDiemNumber, "err", err)
 		if ferr := s.repo.FailPaymentPush(sctx, p.ID, req.UpdatedBy); ferr != nil {

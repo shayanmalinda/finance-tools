@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -221,5 +222,30 @@ func TestCreateMarketingEvent(t *testing.T) {
 	}
 	if err := (*Client)(nil).CreateMarketingEvent(context.Background(), "x", "y"); !errors.Is(err, ErrDisabled) {
 		t.Errorf("disabled: %v", err)
+	}
+}
+
+func TestCallIsLoggedWithoutSecrets(t *testing.T) {
+	var buf strings.Builder
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	c := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"vendorBills":[]}`))
+	})
+	if _, err := c.LookupVendorBills(context.Background(), "TRV-2026-11-0001-001"); err != nil {
+		t.Fatal(err)
+	}
+	out := buf.String()
+	for _, want := range []string{`op="lookup vendorBill"`, "script=104", "status=200", "duration_ms="} {
+		if !strings.Contains(out, want) {
+			t.Errorf("log %q lacks %s", out, want)
+		}
+	}
+	for _, secret := range []string{"TRV-2026", "http://", "oauth", "127.0.0.1"} {
+		if strings.Contains(out, secret) {
+			t.Errorf("log %q leaks %s", out, secret)
+		}
 	}
 }

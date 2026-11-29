@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -162,7 +163,19 @@ func (c *Client) url(s Script, extra ...[2]string) string {
 	return c.cfg.RestletsBaseURL + restletPath + q
 }
 
-func (c *Client) do(ctx context.Context, method, rawURL string, body any) (int, []byte, error) {
+// do sends one RESTlet request and logs how long it took: the operation, the
+// script id, the HTTP status (0 when no answer came) and the duration. The
+// URL, payload and credentials are never logged.
+func (c *Client) do(ctx context.Context, op string, s Script, method, rawURL string, body any) (status int, raw []byte, err error) {
+	start := time.Now()
+	defer func() {
+		slog.InfoContext(ctx, "netsuite call", "op", op, "script", s.ID, "status", status,
+			"duration_ms", time.Since(start).Milliseconds(), "ok", err == nil)
+	}()
+	return c.doRequest(ctx, method, rawURL, body)
+}
+
+func (c *Client) doRequest(ctx context.Context, method, rawURL string, body any) (int, []byte, error) {
 	var rd io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -207,7 +220,7 @@ func (c *Client) lookup(ctx context.Context, s Script, transactionID, field, wha
 	if !c.Enabled() {
 		return nil, ErrDisabled
 	}
-	status, raw, err := c.do(ctx, http.MethodGet, c.url(s, [2]string{"transactionId", transactionID}), nil)
+	status, raw, err := c.do(ctx, "lookup "+what, s, http.MethodGet, c.url(s, [2]string{"transactionId", transactionID}), nil)
 	if err != nil {
 		return nil, fmt.Errorf("Failed to fetch %s from NetSuite. %w", what, err)
 	}
@@ -279,7 +292,7 @@ func (c *Client) CreateMarketingEvent(ctx context.Context, eventName, eventID st
 		EventName string `json:"eventName"`
 		EventID   string `json:"eventID"`
 	}{eventName, eventID}
-	status, raw, err := c.do(ctx, http.MethodPost, c.url(c.cfg.CreateMarketingEvent), body)
+	status, raw, err := c.do(ctx, "create marketing event", c.cfg.CreateMarketingEvent, http.MethodPost, c.url(c.cfg.CreateMarketingEvent), body)
 	if err != nil {
 		return fmt.Errorf("No status returned from NetSuite for the marketing event: %w", err)
 	}
@@ -297,7 +310,7 @@ func (c *Client) CreateMarketingEvent(ctx context.Context, eventName, eventID st
 // answer at all is an error: the caller cannot tell whether NetSuite created
 // the record, so it records a failure that a lookup can settle later.
 func (c *Client) create(ctx context.Context, s Script, body any, what string) (string, error) {
-	status, raw, err := c.do(ctx, http.MethodPost, c.url(s), body)
+	status, raw, err := c.do(ctx, "create "+what, s, http.MethodPost, c.url(s), body)
 	if err != nil {
 		return "", fmt.Errorf("No status returned from NetSuite for the %s: %w", what, err)
 	}
