@@ -139,6 +139,11 @@ type BudgetAlternative struct {
 	Code    string  `json:"code"`
 	Name    string  `json:"name"`
 	LeftUSD float64 `json:"leftUsd"`
+	// Full figures, so the card can show the meter for whichever line is picked.
+	BudgetUSD    float64 `json:"budgetUsd"`
+	SpentUSD     float64 `json:"spentUsd"`
+	CommittedUSD float64 `json:"committedUsd"`
+	UsedPercent  float64 `json:"usedPercent"`
 }
 
 // BudgetTypicalCost is the typical cost of a trip. Basis is country, global or

@@ -4653,6 +4653,10 @@ components:
               code: { type: string }
               name: { type: string }
               leftUsd: { type: number }
+              budgetUsd: { type: number }
+              spentUsd: { type: number }
+              committedUsd: { type: number }
+              usedPercent: { type: number }
         typicalCost:
           type: object
           properties:

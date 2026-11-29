@@ -952,11 +952,12 @@ func (s *BudgetService) Preview(ctx context.Context, q BudgetPreviewQuery) (doma
 		if l.Status != domain.BudgetLineActive {
 			continue
 		}
-		left := l.AmountUSD
-		if f, ok := figures[l.ID]; ok {
-			left = f.LeftUSD
+		f, ok := figures[l.ID]
+		if !ok {
+			f = domain.BudgetSummaryLine{BudgetUSD: l.AmountUSD, LeftUSD: l.AmountUSD}
 		}
-		out.Alternatives = append(out.Alternatives, domain.BudgetAlternative{LineID: l.ID, Code: l.Code, Name: budgetLineName(l), LeftUSD: left})
+		out.Alternatives = append(out.Alternatives, domain.BudgetAlternative{LineID: l.ID, Code: l.Code, Name: budgetLineName(l), LeftUSD: f.LeftUSD,
+			BudgetUSD: l.AmountUSD, SpentUSD: f.SpentUSD, CommittedUSD: f.CommittedUSD, UsedPercent: f.UsedPercent})
 	}
 	if sg.line != nil {
 		l := *sg.line

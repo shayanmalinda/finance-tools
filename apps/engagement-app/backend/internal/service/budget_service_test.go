@@ -350,6 +350,14 @@ func TestBudgetPreview(t *testing.T) {
 		pv.Country != "Sri Lanka" || len(pv.Alternatives) != 3 || pv.Line == nil || pv.Line.LineID != 1 {
 		t.Fatalf("preview = %+v", pv)
 	}
+	for _, a := range pv.Alternatives {
+		if a.BudgetUSD < 0 || a.LeftUSD > a.BudgetUSD || a.SpentUSD < 0 || a.CommittedUSD < 0 {
+			t.Errorf("alternative without full figures: %+v", a)
+		}
+		if a.LineID == pv.Line.LineID && (a.BudgetUSD != pv.Line.BudgetUSD || a.SpentUSD != pv.Line.SpentUSD || a.LeftUSD != pv.Line.LeftUSD || a.UsedPercent != pv.Line.UsedPercent) {
+			t.Errorf("suggested alternative %+v differs from line %+v", a, pv.Line)
+		}
+	}
 	// The line's left is under the typical cost of a trip to Sri Lanka only when it is that low.
 	pv2, _ := svc.Preview(context.Background(), BudgetPreviewQuery{EngagementID: q.EngagementID, TravellerEmail: q.TravellerEmail,
 		StartDate: q.StartDate, EndDate: q.EndDate, Country: "Germany"})
