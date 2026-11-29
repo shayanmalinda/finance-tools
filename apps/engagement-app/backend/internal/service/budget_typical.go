@@ -87,7 +87,7 @@ func (s *BudgetService) typical(ctx context.Context) (*budgetTypical, error) {
 
 func (s *BudgetService) buildTypical(ctx context.Context) (*budgetTypical, error) {
 	now := s.now().UTC()
-	from := time.Date(now.Year(), now.Month()-budgetTypicalMonths, 1, 0, 0, 0, 0, time.UTC)
+	from := budgetTypicalFrom(now)
 	ledger, err := s.entity.BudgetLedger(ctx, from.Format(dashboardDateLayout), now.Format(dashboardDateLayout), false)
 	if err != nil {
 		return nil, err
@@ -181,4 +181,10 @@ func missingPairs(pairs []ratePair, rs rateSet) []ratePair {
 		return out[i].Date < out[j].Date
 	})
 	return out
+}
+
+// budgetTypicalFrom is the first day of the typical-cost window: the same day
+// budgetTypicalMonths back, which the entity's 731-day ledger limit allows.
+func budgetTypicalFrom(now time.Time) time.Time {
+	return now.AddDate(0, -budgetTypicalMonths, 0)
 }
