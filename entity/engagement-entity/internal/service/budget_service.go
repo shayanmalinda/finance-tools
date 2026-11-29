@@ -19,6 +19,8 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net/mail"
+	"sort"
 	"strings"
 	"time"
 
@@ -63,6 +65,34 @@ func budgetReady() error {
 		return repository.ErrBudgetNoTables
 	}
 	return nil
+}
+
+// budgetHolders validates the holder emails of a request: trimmed, lower-cased,
+// deduplicated, sorted, at most domain.BudgetHoldersMax. nil stays nil (leave as is).
+func budgetHolders(in *[]string) (*[]string, error) {
+	if in == nil {
+		return nil, nil
+	}
+	seen := map[string]bool{}
+	out := []string{}
+	for _, raw := range *in {
+		e := strings.ToLower(strings.TrimSpace(raw))
+		if e == "" {
+			continue
+		}
+		if a, err := mail.ParseAddress(e); err != nil || a.Address != e || len(e) > 255 {
+			return nil, budgetBad("holderEmails must be valid email addresses.")
+		}
+		if !seen[e] {
+			seen[e] = true
+			out = append(out, e)
+		}
+	}
+	if len(out) > domain.BudgetHoldersMax {
+		return nil, budgetBad("A line has 10 holders at most.")
+	}
+	sort.Strings(out)
+	return &out, nil
 }
 
 // budgetBlank is nil for a blank string, else the trimmed value.
@@ -130,7 +160,11 @@ func (s *budgetService) CreateLine(ctx context.Context, in domain.BudgetLineCrea
 	if err := budgetLineFields(&in.FunctionName, &in.SubFunction, &in.AmountUSD); err != nil {
 		return domain.BudgetLine{}, err
 	}
-	in.HolderName, in.HolderEmail = budgetBlank(in.HolderName), budgetBlank(in.HolderEmail)
+	holders, err := budgetHolders(in.HolderEmails)
+	if err != nil {
+		return domain.BudgetLine{}, err
+	}
+	in.HolderEmails = holders
 	years, err := s.repo.Years(ctx)
 	if err != nil {
 		return domain.BudgetLine{}, err
@@ -169,7 +203,11 @@ func (s *budgetService) UpdateLine(ctx context.Context, id int, in domain.Budget
 		return domain.BudgetLine{}, budgetBad("status must be Active or Retired.")
 	}
 	in.Status = st
-	in.HolderName, in.HolderEmail = budgetBlank(in.HolderName), budgetBlank(in.HolderEmail)
+	holders, err := budgetHolders(in.HolderEmails)
+	if err != nil {
+		return domain.BudgetLine{}, err
+	}
+	in.HolderEmails = holders
 	if _, err := s.line(ctx, id); err != nil {
 		return domain.BudgetLine{}, err
 	}

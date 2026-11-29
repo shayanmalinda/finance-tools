@@ -20,29 +20,29 @@
 INSERT IGNORE INTO travelapp.budget_year (budget_year, start_date, end_date, is_active)
 VALUES (2027, '2027-01-01', '2027-12-31', 1);
 
-INSERT IGNORE INTO travelapp.budget_line (budget_year, code, function_name, sub_function, holder_name, amount_usd, sort_order) VALUES
-  (2027, 'COS_NONREC', 'Non-Recurring Revenue COS', 'Direct delivery travel, non-recurring', NULL, 180000.00, 10),
-  (2027, 'COS_REC', 'Recurring Revenue COS', 'Direct delivery travel, recurring', NULL, 520000.00, 20),
-  (2027, 'SALES_APAC', 'Sales', 'APAC', 'Genie', 60000.00, 30),
-  (2027, 'SALES_EU', 'Sales', 'EU', 'Ricardo', 75000.00, 40),
-  (2027, 'SALES_LATAM', 'Sales', 'LATAM', 'Fernando', 40000.00, 50),
-  (2027, 'SALES_ME', 'Sales', 'ME', 'Uday', 30500.00, 60),
-  (2027, 'SALES_NA', 'Sales', 'NA', 'Brett', 50000.00, 70),
-  (2027, 'SALES_AFRICA', 'Sales', 'AFRICA', 'Dinal', 42500.00, 80),
-  (2027, 'SALES_CHANNEL', 'Sales', 'Channel Team', 'Kristian', 60000.00, 90),
-  (2027, 'SALES_ENG', 'Sales', 'Sales Engineering', 'Vidura', 45000.00, 100),
-  (2027, 'SALES_CENTRAL', 'Sales', 'Central Sales Team', 'Shivanga', 45000.00, 110),
+INSERT IGNORE INTO travelapp.budget_line (budget_year, code, function_name, sub_function, amount_usd, sort_order) VALUES
+  (2027, 'COS_NONREC', 'Non-Recurring Revenue COS', 'Direct delivery travel, non-recurring', 180000.00, 10),
+  (2027, 'COS_REC', 'Recurring Revenue COS', 'Direct delivery travel, recurring', 520000.00, 20),
+  (2027, 'SALES_APAC', 'Sales', 'APAC', 60000.00, 30),
+  (2027, 'SALES_EU', 'Sales', 'EU', 75000.00, 40),
+  (2027, 'SALES_LATAM', 'Sales', 'LATAM', 40000.00, 50),
+  (2027, 'SALES_ME', 'Sales', 'ME', 30500.00, 60),
+  (2027, 'SALES_NA', 'Sales', 'NA', 50000.00, 70),
+  (2027, 'SALES_AFRICA', 'Sales', 'AFRICA', 42500.00, 80),
+  (2027, 'SALES_CHANNEL', 'Sales', 'Channel Team', 60000.00, 90),
+  (2027, 'SALES_ENG', 'Sales', 'Sales Engineering', 45000.00, 100),
+  (2027, 'SALES_CENTRAL', 'Sales', 'Central Sales Team', 45000.00, 110),
   (2027, 'RND_AGENT_API', 'Research and Development', 'Agent & API Management', 'Rania / Derric', 50000.00, 120),
-  (2027, 'RND_INTEGRATION', 'Research and Development', 'Integration Product', 'Sharya', 50000.00, 130),
-  (2027, 'RND_IAM', 'Research and Development', 'IAM Product', 'Geethika', 50000.00, 140),
-  (2027, 'RND_DEV_PLATFORM', 'Research and Development', 'Developer Platform', 'Lakmal', 50000.00, 150),
-  (2027, 'RND_ALLIANCES', 'Research and Development', 'Technology Alliances & Solutions', 'Mifan', 25000.00, 160),
-  (2027, 'RND_CHOREO', 'Research and Development', 'Choreo Cloud', 'Shankar', 25000.00, 170),
-  (2027, 'RND_TRAVEL', 'Research and Development', 'R&D travel', 'Shankar', 100000.00, 180),
-  (2027, 'GA_BOARD', 'General Administration', 'Board meeting travel', 'Shivanga', 500000.00, 190),
-  (2027, 'GA_SENIOR', 'General Administration', 'Senior leadership meetings', 'Shivanga', 455000.00, 200),
-  (2027, 'GA_GENERAL', 'General Administration', 'General corporate team travel', 'Shivanga', 732000.00, 210),
-  (2027, 'MKT_TRAVEL', 'Marketing', 'Marketing travel', 'Thibaut', 15000.00, 220);
+  (2027, 'RND_INTEGRATION', 'Research and Development', 'Integration Product', 50000.00, 130),
+  (2027, 'RND_IAM', 'Research and Development', 'IAM Product', 50000.00, 140),
+  (2027, 'RND_DEV_PLATFORM', 'Research and Development', 'Developer Platform', 50000.00, 150),
+  (2027, 'RND_ALLIANCES', 'Research and Development', 'Technology Alliances & Solutions', 25000.00, 160),
+  (2027, 'RND_CHOREO', 'Research and Development', 'Choreo Cloud', 25000.00, 170),
+  (2027, 'RND_TRAVEL', 'Research and Development', 'R&D travel', 100000.00, 180),
+  (2027, 'GA_BOARD', 'General Administration', 'Board meeting travel', 500000.00, 190),
+  (2027, 'GA_SENIOR', 'General Administration', 'Senior leadership meetings', 455000.00, 200),
+  (2027, 'GA_GENERAL', 'General Administration', 'General corporate team travel', 732000.00, 210),
+  (2027, 'MKT_TRAVEL', 'Marketing', 'Marketing travel', 15000.00, 220);
 
 -- Allocation type rules, one per allocation type name (every id with that name).
 INSERT IGNORE INTO travelapp.budget_allocation_type_rule (allocation_type_id, rule_kind, line_code) SELECT aT.id, 'LINE', 'SALES_APAC' FROM allocation_db.allocation_type AS aT WHERE aT.allocation_type = 'Sales - APAC';

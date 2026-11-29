@@ -70,11 +70,14 @@ func TestDetectBudgetTables(t *testing.T) {
 func TestBudgetCreateLine_InsertsActiveAndDuplicateIsConflict(t *testing.T) {
 	r, tm, _ := newBudgetRepo(t, false)
 	in := domain.BudgetLineCreateRequest{Year: 2027, Code: "X", FunctionName: "Sales", SubFunction: "X", AmountUSD: 10,
-		SortOrder: 5, CreatedBy: "fin@example.com"}
+		SortOrder: 5, CreatedBy: "fin@example.com", HolderEmails: &[]string{"a@wso2.com", "b@wso2.com"}}
 	tm.ExpectBegin()
 	tm.ExpectExec(re("INSERT INTO budget_line (")).
-		WithArgs(2027, "X", "Sales", "X", nil, nil, 10.0, "Active", 5, "fin@example.com").
+		WithArgs(2027, "X", "Sales", "X", 10.0, "Active", 5, "fin@example.com").
 		WillReturnResult(sqlmock.NewResult(7, 1))
+	tm.ExpectExec(re("DELETE FROM budget_line_holder WHERE line_id = ?")).WithArgs(int64(7)).WillReturnResult(sqlmock.NewResult(0, 0))
+	tm.ExpectExec(re("INSERT INTO budget_line_holder (line_id, email)")).WithArgs(int64(7), "a@wso2.com").WillReturnResult(sqlmock.NewResult(0, 1))
+	tm.ExpectExec(re("INSERT INTO budget_line_holder (line_id, email)")).WithArgs(int64(7), "b@wso2.com").WillReturnResult(sqlmock.NewResult(0, 1))
 	tm.ExpectCommit()
 	id, err := r.CreateLine(context.Background(), in)
 	if err != nil || id != 7 {
@@ -95,11 +98,21 @@ func TestBudgetUpdateAndRetireLine(t *testing.T) {
 	r, tm, _ := newBudgetRepo(t, false)
 	tm.ExpectBegin()
 	tm.ExpectExec(re("UPDATE budget_line SET function_name = ?")).
-		WithArgs("Sales", "EU", str("Ricardo"), nil, 75000.0, 40, "Active", "fin@example.com", 7).
+		WithArgs("Sales", "EU", 75000.0, 40, "Active", "fin@example.com", 7).
 		WillReturnResult(sqlmock.NewResult(0, 1))
+	tm.ExpectExec(re("DELETE FROM budget_line_holder WHERE line_id = ?")).WithArgs(int64(7)).WillReturnResult(sqlmock.NewResult(0, 1))
+	tm.ExpectExec(re("INSERT INTO budget_line_holder (line_id, email)")).WithArgs(int64(7), "r@wso2.com").WillReturnResult(sqlmock.NewResult(0, 1))
 	tm.ExpectCommit()
 	if err := r.UpdateLine(context.Background(), 7, domain.BudgetLineUpdateRequest{FunctionName: "Sales", SubFunction: "EU",
-		HolderName: str("Ricardo"), AmountUSD: 75000, SortOrder: 40, Status: "Active", UpdatedBy: "fin@example.com"}); err != nil {
+		HolderEmails: &[]string{"r@wso2.com"}, AmountUSD: 75000, SortOrder: 40, Status: "Active", UpdatedBy: "fin@example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	// Without holderEmails the holders are left alone.
+	tm.ExpectBegin()
+	tm.ExpectExec(re("UPDATE budget_line SET function_name = ?")).WillReturnResult(sqlmock.NewResult(0, 1))
+	tm.ExpectCommit()
+	if err := r.UpdateLine(context.Background(), 7, domain.BudgetLineUpdateRequest{FunctionName: "Sales", SubFunction: "EU",
+		AmountUSD: 75000, Status: "Active"}); err != nil {
 		t.Fatal(err)
 	}
 	// Retire is a soft delete: the row stays, trips keep the line.
@@ -114,12 +127,14 @@ func TestBudgetUpdateAndRetireLine(t *testing.T) {
 
 func TestBudgetLines_FilterRetiredAndYear(t *testing.T) {
 	r, tm, _ := newBudgetRepo(t, false)
-	cols := []string{"id", "y", "code", "f", "s", "h", "e", "amt", "st", "so", "ub", "ua"}
+	cols := []string{"id", "y", "code", "f", "s", "amt", "st", "so", "ub", "ua"}
 	tm.ExpectQuery(re("WHERE 1 = 1 AND l.budget_year = ? AND l.status = ? ORDER BY l.sort_order, l.id")).
 		WithArgs(2027, "Active").
-		WillReturnRows(sqlmock.NewRows(cols).AddRow(7, 2027, "SALES_EU", "Sales", "EU", "Ricardo", nil, 75000.0, "Active", 40, nil, nil))
+		WillReturnRows(sqlmock.NewRows(cols).AddRow(7, 2027, "SALES_EU", "Sales", "EU", 75000.0, "Active", 40, nil, nil))
+	tm.ExpectQuery(re("FROM budget_line_holder WHERE line_id IN (?) ORDER BY line_id, email")).WithArgs(7).
+		WillReturnRows(sqlmock.NewRows([]string{"line_id", "email"}).AddRow(7, "a@wso2.com").AddRow(7, "r@wso2.com"))
 	lines, err := r.Lines(context.Background(), 2027, false)
-	if err != nil || len(lines) != 1 || lines[0].Code != "SALES_EU" || lines[0].HolderName == nil || lines[0].HolderEmail != nil {
+	if err != nil || len(lines) != 1 || lines[0].Code != "SALES_EU" || len(lines[0].HolderEmails) != 2 || lines[0].HolderEmails[1] != "r@wso2.com" {
 		t.Fatalf("lines = %+v, err = %v", lines, err)
 	}
 	tm.ExpectQuery(re("WHERE 1 = 1 ORDER BY l.sort_order, l.id")).WillReturnRows(sqlmock.NewRows(cols))

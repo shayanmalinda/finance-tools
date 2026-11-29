@@ -6127,12 +6127,11 @@ components:
           type: string
         subFunction:
           type: string
-        holderName:
-          type: string
-          nullable: true
-        holderEmail:
-          type: string
-          nullable: true
+        holderEmails:
+          type: array
+          description: Work emails of the holders, sorted.
+          items:
+            type: string
         amountUsd:
           type: number
         status:
@@ -6173,12 +6172,12 @@ components:
           type: string
         subFunction:
           type: string
-        holderName:
-          type: string
-          nullable: true
-        holderEmail:
-          type: string
-          nullable: true
+        holderEmails:
+          type: array
+          description: When present, replaces the holders. 10 at most, valid emails, deduplicated case-insensitively.
+          maxItems: 10
+          items:
+            type: string
         amountUsd:
           type: number
           minimum: 0
@@ -6198,12 +6197,12 @@ components:
           type: string
         subFunction:
           type: string
-        holderName:
-          type: string
-          nullable: true
-        holderEmail:
-          type: string
-          nullable: true
+        holderEmails:
+          type: array
+          description: When present, replaces the holders. 10 at most, valid emails, deduplicated case-insensitively.
+          maxItems: 10
+          items:
+            type: string
         amountUsd:
           type: number
           minimum: 0

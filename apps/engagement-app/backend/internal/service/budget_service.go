@@ -267,8 +267,16 @@ func (s *BudgetService) pickYear(ctx context.Context, year int) (engagemententit
 
 func (s *BudgetService) domainLine(l engagemententity.BudgetLine) domain.BudgetLine {
 	return domain.BudgetLine{ID: l.ID, Year: l.Year, Code: l.Code, FunctionName: l.FunctionName, SubFunction: l.SubFunction,
-		Name: budgetLineName(l), HolderName: l.HolderName, HolderEmail: l.HolderEmail, AmountUSD: l.AmountUSD,
+		Name: budgetLineName(l), HolderEmails: budgetEmails(l.HolderEmails), AmountUSD: l.AmountUSD,
 		Status: l.Status, SortOrder: l.SortOrder, UpdatedBy: l.UpdatedBy, UpdatedAt: l.UpdatedAt}
+}
+
+// budgetEmails is never nil, so JSON carries [] and not null.
+func budgetEmails(e []string) []string {
+	if e == nil {
+		return []string{}
+	}
+	return e
 }
 
 // ── Lines and rules (settings) ──────────────────────────────────────────────
@@ -299,9 +307,9 @@ func (s *BudgetService) Lines(ctx context.Context, p domain.Perms, year int, inc
 		}
 		d := s.domainLine(l)
 		if !full {
-			// The picker only needs names: no amounts or holders.
+			// The picker only needs names: no amounts or holders (holderEmails stays empty).
 			d = domain.BudgetLine{ID: d.ID, Year: d.Year, Code: d.Code, FunctionName: d.FunctionName,
-				SubFunction: d.SubFunction, Name: d.Name, Status: d.Status, SortOrder: d.SortOrder}
+				SubFunction: d.SubFunction, Name: d.Name, HolderEmails: []string{}, Status: d.Status, SortOrder: d.SortOrder}
 		}
 		out = append(out, d)
 	}
@@ -346,25 +354,34 @@ func budgetCheckLine(in domain.BudgetLineInput, create bool) error {
 		return budgetBad("The budget line can have at most 150 characters.")
 	case in.AmountUSD < 0 || in.AmountUSD > 1e11:
 		return budgetBad("The budget must be 0 or more.")
-	case in.HolderName != nil && len([]rune(*in.HolderName)) > 255:
-		return budgetBad("The budget holder can have at most 255 characters.")
-	}
-	if e := engagementVal(in.HolderEmail); e != "" {
-		if a, err := mail.ParseAddress(e); err != nil || a.Address != e || len(e) > 255 {
-			return budgetBad("The holder email must be an email address.")
-		}
 	}
 	return nil
 }
 
-func budgetTrimPtr(p *string) *string {
-	if p == nil {
-		return nil
+// budgetHolders trims, lower-cases and de-duplicates the holder emails and
+// checks them; nil (not sent) stays nil.
+func budgetHolders(in *[]string) (*[]string, error) {
+	if in == nil {
+		return nil, nil
 	}
-	if v := strings.TrimSpace(*p); v != "" {
-		return &v
+	seen := map[string]bool{}
+	out := []string{}
+	for _, raw := range *in {
+		e := strings.ToLower(strings.TrimSpace(raw))
+		if e == "" || seen[e] {
+			continue
+		}
+		if a, err := mail.ParseAddress(e); err != nil || a.Address != e || len(e) > 255 {
+			return nil, budgetBad("Every budget holder must have a valid email address.")
+		}
+		seen[e] = true
+		out = append(out, e)
 	}
-	return nil
+	if len(out) > 10 {
+		return nil, budgetBad("A budget line can have at most 10 holders.")
+	}
+	sort.Strings(out)
+	return &out, nil
 }
 
 func (s *BudgetService) CreateLine(ctx context.Context, p domain.Perms, in domain.BudgetLineInput) (domain.BudgetLine, error) {
@@ -372,13 +389,16 @@ func (s *BudgetService) CreateLine(ctx context.Context, p domain.Perms, in domai
 		return domain.BudgetLine{}, engagementForbidden()
 	}
 	in.FunctionName, in.SubFunction = strings.TrimSpace(in.FunctionName), strings.TrimSpace(in.SubFunction)
-	in.HolderName, in.HolderEmail = budgetTrimPtr(in.HolderName), budgetTrimPtr(in.HolderEmail)
 	in.Code = budgetNormCode(in.Code)
 	if err := budgetCheckLine(in, true); err != nil {
 		return domain.BudgetLine{}, err
 	}
+	holders, err := budgetHolders(in.HolderEmails)
+	if err != nil {
+		return domain.BudgetLine{}, err
+	}
 	l, err := s.entity.CreateBudgetLine(ctx, engagemententity.BudgetLineCreate{Year: in.Year, Code: in.Code,
-		FunctionName: in.FunctionName, SubFunction: in.SubFunction, HolderName: in.HolderName, HolderEmail: in.HolderEmail,
+		FunctionName: in.FunctionName, SubFunction: in.SubFunction, HolderEmails: holders,
 		AmountUSD: in.AmountUSD, SortOrder: in.SortOrder, CreatedBy: p.Email})
 	if err != nil {
 		return domain.BudgetLine{}, err
@@ -392,12 +412,15 @@ func (s *BudgetService) UpdateLine(ctx context.Context, p domain.Perms, id int, 
 		return domain.BudgetLine{}, engagementForbidden()
 	}
 	in.FunctionName, in.SubFunction = strings.TrimSpace(in.FunctionName), strings.TrimSpace(in.SubFunction)
-	in.HolderName, in.HolderEmail = budgetTrimPtr(in.HolderName), budgetTrimPtr(in.HolderEmail)
 	if err := budgetCheckLine(in, false); err != nil {
 		return domain.BudgetLine{}, err
 	}
+	holders, err := budgetHolders(in.HolderEmails)
+	if err != nil {
+		return domain.BudgetLine{}, err
+	}
 	l, err := s.entity.UpdateBudgetLine(ctx, id, engagemententity.BudgetLineUpdate{FunctionName: in.FunctionName,
-		SubFunction: in.SubFunction, HolderName: in.HolderName, HolderEmail: in.HolderEmail, AmountUSD: in.AmountUSD,
+		SubFunction: in.SubFunction, HolderEmails: holders, AmountUSD: in.AmountUSD,
 		SortOrder: in.SortOrder, Status: in.Status, UpdatedBy: p.Email})
 	if err != nil {
 		return domain.BudgetLine{}, err
@@ -804,7 +827,7 @@ func (s *BudgetService) buildSummary(ctx context.Context, y engagemententity.Bud
 		}
 		spent, committed := dashboardRound(a.spent), dashboardRound(a.committed)
 		out.Lines = append(out.Lines, domain.BudgetSummaryLine{LineID: l.ID, Code: l.Code, FunctionName: l.FunctionName,
-			Name: l.SubFunction, HolderName: l.HolderName, Status: l.Status, BudgetUSD: l.AmountUSD, SpentUSD: spent,
+			Name: l.SubFunction, HolderEmails: budgetEmails(l.HolderEmails), Status: l.Status, BudgetUSD: l.AmountUSD, SpentUSD: spent,
 			CommittedUSD: committed, LeftUSD: dashboardRound(l.AmountUSD - spent - committed),
 			UsedPercent: budgetPercent(spent, committed, l.AmountUSD), Trips: a.trips, OpenTripsWithoutCost: a.open})
 		totalBudget += l.AmountUSD
@@ -938,7 +961,7 @@ func (s *BudgetService) Preview(ctx context.Context, q BudgetPreviewQuery) (doma
 		if _, ok := figures[l.ID]; !ok {
 			f = domain.BudgetSummaryLine{BudgetUSD: l.AmountUSD, LeftUSD: l.AmountUSD}
 		}
-		out.Line = &domain.BudgetFigures{LineID: l.ID, Name: budgetLineName(l), HolderName: l.HolderName, BudgetUSD: l.AmountUSD,
+		out.Line = &domain.BudgetFigures{LineID: l.ID, Name: budgetLineName(l), HolderEmails: budgetEmails(l.HolderEmails), BudgetUSD: l.AmountUSD,
 			SpentUSD: f.SpentUSD, CommittedUSD: f.CommittedUSD, LeftUSD: f.LeftUSD, UsedPercent: f.UsedPercent}
 	}
 	usd, basis, n := typ.forCountry(budgetCountry(&country))

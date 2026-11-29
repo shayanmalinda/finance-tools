@@ -46,6 +46,9 @@ const (
 // BudgetNeedsLineMax caps the page size of GET /budgets/needs-line.
 const BudgetNeedsLineMax = 200
 
+// BudgetHoldersMax caps the holders of one line.
+const BudgetHoldersMax = 10
+
 // BudgetYear is a budget year (GET /budgets/years).
 type BudgetYear struct {
 	Year      int    `json:"year"`
@@ -61,18 +64,18 @@ type BudgetYearsResponse struct {
 
 // BudgetLine is one budget line of a year.
 type BudgetLine struct {
-	ID           int     `json:"id"`
-	Year         int     `json:"year"`
-	Code         string  `json:"code"`
-	FunctionName string  `json:"functionName"`
-	SubFunction  string  `json:"subFunction"`
-	HolderName   *string `json:"holderName"`
-	HolderEmail  *string `json:"holderEmail"`
-	AmountUSD    float64 `json:"amountUsd"`
-	Status       string  `json:"status"`
-	SortOrder    int     `json:"sortOrder"`
-	UpdatedBy    *string `json:"updatedBy"`
-	UpdatedAt    *string `json:"updatedAt"`
+	ID           int    `json:"id"`
+	Year         int    `json:"year"`
+	Code         string `json:"code"`
+	FunctionName string `json:"functionName"`
+	SubFunction  string `json:"subFunction"`
+	// HolderEmails are the work emails of the line's holders, sorted.
+	HolderEmails []string `json:"holderEmails"`
+	AmountUSD    float64  `json:"amountUsd"`
+	Status       string   `json:"status"`
+	SortOrder    int      `json:"sortOrder"`
+	UpdatedBy    *string  `json:"updatedBy"`
+	UpdatedAt    *string  `json:"updatedAt"`
 }
 
 // BudgetLinesResponse is GET /budgets/lines.
@@ -82,28 +85,28 @@ type BudgetLinesResponse struct {
 
 // BudgetLineCreateRequest is POST /budgets/lines.
 type BudgetLineCreateRequest struct {
-	Year         int     `json:"year"`
-	Code         string  `json:"code"`
-	FunctionName string  `json:"functionName"`
-	SubFunction  string  `json:"subFunction"`
-	HolderName   *string `json:"holderName"`
-	HolderEmail  *string `json:"holderEmail"`
-	AmountUSD    float64 `json:"amountUsd"`
-	SortOrder    int     `json:"sortOrder"`
-	CreatedBy    string  `json:"createdBy"`
+	Year         int    `json:"year"`
+	Code         string `json:"code"`
+	FunctionName string `json:"functionName"`
+	SubFunction  string `json:"subFunction"`
+	// HolderEmails, when sent, is the whole set of holders.
+	HolderEmails *[]string `json:"holderEmails"`
+	AmountUSD    float64   `json:"amountUsd"`
+	SortOrder    int       `json:"sortOrder"`
+	CreatedBy    string    `json:"createdBy"`
 }
 
 // BudgetLineUpdateRequest is PUT /budgets/lines/{id}. Everything is sent;
 // code and year never change.
 type BudgetLineUpdateRequest struct {
-	FunctionName string  `json:"functionName"`
-	SubFunction  string  `json:"subFunction"`
-	HolderName   *string `json:"holderName"`
-	HolderEmail  *string `json:"holderEmail"`
-	AmountUSD    float64 `json:"amountUsd"`
-	SortOrder    int     `json:"sortOrder"`
-	Status       string  `json:"status"`
-	UpdatedBy    string  `json:"updatedBy"`
+	FunctionName string `json:"functionName"`
+	SubFunction  string `json:"subFunction"`
+	// HolderEmails, when sent, replaces the set of holders; nil leaves it.
+	HolderEmails *[]string `json:"holderEmails"`
+	AmountUSD    float64   `json:"amountUsd"`
+	SortOrder    int       `json:"sortOrder"`
+	Status       string    `json:"status"`
+	UpdatedBy    string    `json:"updatedBy"`
 }
 
 // BudgetAllocationTypeRule is the rule of one allocation type.

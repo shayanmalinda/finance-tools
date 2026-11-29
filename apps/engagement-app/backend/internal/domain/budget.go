@@ -50,34 +50,33 @@ const (
 
 // BudgetLine is a budget line of a year. Name is "Sales: EU" (budgetLineName).
 type BudgetLine struct {
-	ID           int     `json:"id"`
-	Year         int     `json:"year"`
-	Code         string  `json:"code"`
-	FunctionName string  `json:"functionName"`
-	SubFunction  string  `json:"subFunction"`
-	Name         string  `json:"name"`
-	HolderName   *string `json:"holderName"`
-	HolderEmail  *string `json:"holderEmail"`
-	AmountUSD    float64 `json:"amountUsd"`
-	Status       string  `json:"status"`
-	SortOrder    int     `json:"sortOrder"`
-	UpdatedBy    *string `json:"updatedBy"`
-	UpdatedAt    *string `json:"updatedAt"`
+	ID           int      `json:"id"`
+	Year         int      `json:"year"`
+	Code         string   `json:"code"`
+	FunctionName string   `json:"functionName"`
+	SubFunction  string   `json:"subFunction"`
+	Name         string   `json:"name"`
+	HolderEmails []string `json:"holderEmails"`
+	AmountUSD    float64  `json:"amountUsd"`
+	Status       string   `json:"status"`
+	SortOrder    int      `json:"sortOrder"`
+	UpdatedBy    *string  `json:"updatedBy"`
+	UpdatedAt    *string  `json:"updatedAt"`
 }
 
 // BudgetLineInput is the body of POST and PUT /budgets/lines. Year and Code
 // are only used on create (a line's code and year never change). Status is
 // only used on update.
 type BudgetLineInput struct {
-	Year         int     `json:"year"`
-	Code         string  `json:"code"`
-	FunctionName string  `json:"functionName"`
-	SubFunction  string  `json:"subFunction"`
-	HolderName   *string `json:"holderName"`
-	HolderEmail  *string `json:"holderEmail"`
-	AmountUSD    float64 `json:"amountUsd"`
-	SortOrder    int     `json:"sortOrder"`
-	Status       string  `json:"status"`
+	Year         int    `json:"year"`
+	Code         string `json:"code"`
+	FunctionName string `json:"functionName"`
+	SubFunction  string `json:"subFunction"`
+	// HolderEmails, when sent, replaces the holders; omitted leaves them.
+	HolderEmails *[]string `json:"holderEmails"`
+	AmountUSD    float64   `json:"amountUsd"`
+	SortOrder    int       `json:"sortOrder"`
+	Status       string    `json:"status"`
 }
 
 // BudgetLines is the list of lines.
@@ -124,14 +123,14 @@ type BudgetSuggested struct {
 
 // BudgetFigures are the money figures of one line. Left may be negative.
 type BudgetFigures struct {
-	LineID       int     `json:"lineId"`
-	Name         string  `json:"name"`
-	HolderName   *string `json:"holderName"`
-	BudgetUSD    float64 `json:"budgetUsd"`
-	SpentUSD     float64 `json:"spentUsd"`
-	CommittedUSD float64 `json:"committedUsd"`
-	LeftUSD      float64 `json:"leftUsd"`
-	UsedPercent  float64 `json:"usedPercent"`
+	LineID       int      `json:"lineId"`
+	Name         string   `json:"name"`
+	HolderEmails []string `json:"holderEmails"`
+	BudgetUSD    float64  `json:"budgetUsd"`
+	SpentUSD     float64  `json:"spentUsd"`
+	CommittedUSD float64  `json:"committedUsd"`
+	LeftUSD      float64  `json:"leftUsd"`
+	UsedPercent  float64  `json:"usedPercent"`
 }
 
 // BudgetAlternative is a line the allocator may pick instead.
@@ -176,19 +175,19 @@ func (p BudgetPreview) MarshalJSON() ([]byte, error) {
 
 // BudgetSummaryLine is a line row of the summary.
 type BudgetSummaryLine struct {
-	LineID               int     `json:"lineId"`
-	Code                 string  `json:"code"`
-	FunctionName         string  `json:"functionName"`
-	Name                 string  `json:"name"`
-	HolderName           *string `json:"holderName"`
-	Status               string  `json:"status"`
-	BudgetUSD            float64 `json:"budgetUsd"`
-	SpentUSD             float64 `json:"spentUsd"`
-	CommittedUSD         float64 `json:"committedUsd"`
-	LeftUSD              float64 `json:"leftUsd"`
-	UsedPercent          float64 `json:"usedPercent"`
-	Trips                int     `json:"trips"`
-	OpenTripsWithoutCost int     `json:"openTripsWithoutCost"`
+	LineID               int      `json:"lineId"`
+	Code                 string   `json:"code"`
+	FunctionName         string   `json:"functionName"`
+	Name                 string   `json:"name"`
+	HolderEmails         []string `json:"holderEmails"`
+	Status               string   `json:"status"`
+	BudgetUSD            float64  `json:"budgetUsd"`
+	SpentUSD             float64  `json:"spentUsd"`
+	CommittedUSD         float64  `json:"committedUsd"`
+	LeftUSD              float64  `json:"leftUsd"`
+	UsedPercent          float64  `json:"usedPercent"`
+	Trips                int      `json:"trips"`
+	OpenTripsWithoutCost int      `json:"openTripsWithoutCost"`
 }
 
 // BudgetTotals are the totals row of the summary.

@@ -58,44 +58,41 @@ type BudgetYear struct {
 
 // BudgetLine is one budget line of a year.
 type BudgetLine struct {
-	ID           int     `json:"id"`
-	Year         int     `json:"year"`
-	Code         string  `json:"code"`
-	FunctionName string  `json:"functionName"`
-	SubFunction  string  `json:"subFunction"`
-	HolderName   *string `json:"holderName"`
-	HolderEmail  *string `json:"holderEmail"`
-	AmountUSD    float64 `json:"amountUsd"`
-	Status       string  `json:"status"`
-	SortOrder    int     `json:"sortOrder"`
-	UpdatedBy    *string `json:"updatedBy"`
-	UpdatedAt    *string `json:"updatedAt"`
+	ID           int      `json:"id"`
+	Year         int      `json:"year"`
+	Code         string   `json:"code"`
+	FunctionName string   `json:"functionName"`
+	SubFunction  string   `json:"subFunction"`
+	HolderEmails []string `json:"holderEmails"`
+	AmountUSD    float64  `json:"amountUsd"`
+	Status       string   `json:"status"`
+	SortOrder    int      `json:"sortOrder"`
+	UpdatedBy    *string  `json:"updatedBy"`
+	UpdatedAt    *string  `json:"updatedAt"`
 }
 
 // BudgetLineCreate is POST /budgets/lines.
 type BudgetLineCreate struct {
-	Year         int     `json:"year"`
-	Code         string  `json:"code"`
-	FunctionName string  `json:"functionName"`
-	SubFunction  string  `json:"subFunction"`
-	HolderName   *string `json:"holderName"`
-	HolderEmail  *string `json:"holderEmail"`
-	AmountUSD    float64 `json:"amountUsd"`
-	SortOrder    int     `json:"sortOrder"`
-	CreatedBy    string  `json:"createdBy"`
+	Year         int       `json:"year"`
+	Code         string    `json:"code"`
+	FunctionName string    `json:"functionName"`
+	SubFunction  string    `json:"subFunction"`
+	HolderEmails *[]string `json:"holderEmails,omitempty"`
+	AmountUSD    float64   `json:"amountUsd"`
+	SortOrder    int       `json:"sortOrder"`
+	CreatedBy    string    `json:"createdBy"`
 }
 
 // BudgetLineUpdate is PUT /budgets/lines/{id}: every field is sent, the code
 // and year never change.
 type BudgetLineUpdate struct {
-	FunctionName string  `json:"functionName"`
-	SubFunction  string  `json:"subFunction"`
-	HolderName   *string `json:"holderName"`
-	HolderEmail  *string `json:"holderEmail"`
-	AmountUSD    float64 `json:"amountUsd"`
-	SortOrder    int     `json:"sortOrder"`
-	Status       string  `json:"status"`
-	UpdatedBy    string  `json:"updatedBy"`
+	FunctionName string    `json:"functionName"`
+	SubFunction  string    `json:"subFunction"`
+	HolderEmails *[]string `json:"holderEmails,omitempty"`
+	AmountUSD    float64   `json:"amountUsd"`
+	SortOrder    int       `json:"sortOrder"`
+	Status       string    `json:"status"`
+	UpdatedBy    string    `json:"updatedBy"`
 }
 
 // BudgetAllocationTypeRule says how an allocation type picks a line.

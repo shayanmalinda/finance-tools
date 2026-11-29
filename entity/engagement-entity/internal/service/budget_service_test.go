@@ -18,6 +18,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/wso2-open-operations/finance-tools/entity/engagement-entity/internal/apierror"
@@ -164,6 +165,26 @@ func TestBudgetService_SetTripLineChecks(t *testing.T) {
 	var nf *apierror.NotFoundError
 	if _, err := s.SetTripLine(ctx, "TRV-9", domain.BudgetTripRequest{}); !errors.As(err, &nf) {
 		t.Errorf("missing trip: err = %v, want 404", err)
+	}
+}
+
+func TestBudgetHolders(t *testing.T) {
+	got, err := budgetHolders(&[]string{" B@wso2.com", "a@wso2.com", "b@WSO2.com", ""})
+	if err != nil || len(*got) != 2 || (*got)[0] != "a@wso2.com" || (*got)[1] != "b@wso2.com" {
+		t.Fatalf("got %v, %v", got, err)
+	}
+	if got, err := budgetHolders(nil); got != nil || err != nil {
+		t.Errorf("nil: %v, %v", got, err)
+	}
+	if _, err := budgetHolders(&[]string{"not an email"}); err == nil {
+		t.Error("bad email accepted")
+	}
+	many := []string{}
+	for i := 0; i < 11; i++ {
+		many = append(many, fmt.Sprintf("u%d@wso2.com", i))
+	}
+	if _, err := budgetHolders(&many); err == nil {
+		t.Error("11 holders accepted")
 	}
 }
 

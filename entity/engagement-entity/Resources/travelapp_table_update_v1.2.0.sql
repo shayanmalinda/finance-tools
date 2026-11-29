@@ -32,8 +32,6 @@ CREATE TABLE IF NOT EXISTS travelapp.budget_line (
   code VARCHAR(40) NOT NULL,
   function_name VARCHAR(100) NOT NULL,
   sub_function VARCHAR(150) NOT NULL,
-  holder_name VARCHAR(255) NULL,
-  holder_email VARCHAR(255) NULL,
   amount_usd DECIMAL(14,2) NOT NULL DEFAULT 0,
   status VARCHAR(16) NOT NULL DEFAULT 'Active', -- Active | Retired
   sort_order INT NOT NULL DEFAULT 0,
@@ -43,6 +41,13 @@ CREATE TABLE IF NOT EXISTS travelapp.budget_line (
   updated_at DATETIME NULL,
   UNIQUE KEY uq_budget_line_year_code (budget_year, code),
   INDEX idx_budget_line_year (budget_year, status)
+) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
+
+-- The holders of a line, by work email (names and photos come from HR).
+CREATE TABLE IF NOT EXISTS travelapp.budget_line_holder (
+  line_id INT UNSIGNED NOT NULL,
+  email VARCHAR(255) NOT NULL,
+  PRIMARY KEY (line_id, email)
 ) ENGINE = InnoDB DEFAULT CHARSET = utf8mb4;
 
 -- The budget line of a trip. job_number matches travel.job_number (latin1);

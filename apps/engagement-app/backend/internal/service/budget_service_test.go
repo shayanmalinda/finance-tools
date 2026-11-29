@@ -201,7 +201,7 @@ func TestBudgetSummary_CostsMatchTheTripJobNumberIgnoringCase(t *testing.T) {
 
 func TestBudgetLines_NamesOnlyWithoutBudgetAccess(t *testing.T) {
 	f := summaryFake()
-	f.lines[0].HolderName = sp("Ricardo")
+	f.lines[0].HolderEmails = []string{"r@wso2.com"}
 	svc := newBudgetSvc(f, nil, &allocFakeSender{}, 0)
 	picker := domain.Perms{Email: "e@wso2.com", Alloc: domain.NewPrivilegeSet([]int{12}), Travel: domain.NewPrivilegeSet(nil)}
 	ls, err := svc.Lines(context.Background(), picker, 2027, false)
@@ -209,11 +209,11 @@ func TestBudgetLines_NamesOnlyWithoutBudgetAccess(t *testing.T) {
 		t.Fatalf("lines = %v %v", ls, err)
 	}
 	for _, l := range ls {
-		if l.AmountUSD != 0 || l.HolderName != nil || l.HolderEmail != nil || l.UpdatedBy != nil || l.Name == "" || l.Code == "" {
+		if l.AmountUSD != 0 || len(l.HolderEmails) != 0 || l.UpdatedBy != nil || l.Name == "" || l.Code == "" {
 			t.Errorf("picker line = %+v", l)
 		}
 	}
-	if ls, _ = svc.Lines(context.Background(), budgetPerms(35), 2027, false); ls[0].AmountUSD == 0 || ls[0].HolderName == nil {
+	if ls, _ = svc.Lines(context.Background(), budgetPerms(35), 2027, false); ls[0].AmountUSD == 0 || len(ls[0].HolderEmails) != 1 {
 		t.Errorf("viewer line = %+v", ls[0])
 	}
 }
@@ -292,7 +292,7 @@ func TestBudgetLineValidation(t *testing.T) {
 	for _, mut := range []func(*domain.BudgetLineInput){
 		func(i *domain.BudgetLineInput) { i.Code = "!!!" }, func(i *domain.BudgetLineInput) { i.Year = 0 },
 		func(i *domain.BudgetLineInput) { i.AmountUSD = -1 }, func(i *domain.BudgetLineInput) { i.FunctionName = " " },
-		func(i *domain.BudgetLineInput) { i.HolderEmail = sp("not an email") },
+		func(i *domain.BudgetLineInput) { i.HolderEmails = &[]string{"not an email"} },
 	} {
 		in := ok
 		mut(&in)
@@ -302,6 +302,17 @@ func TestBudgetLineValidation(t *testing.T) {
 	}
 	if _, err := svc.UpdateLine(context.Background(), budgetAdminPerms(), 1, domain.BudgetLineInput{FunctionName: "a", SubFunction: "b", Status: "Gone"}); !isAllocValidation(err, "Status must be Active or Retired.") {
 		t.Errorf("status: %v", err)
+	}
+	// Holders: trimmed, lower-cased, de-duplicated, sorted, 10 at most.
+	if got, err := budgetHolders(&[]string{" B@wso2.com", "a@wso2.com", "b@WSO2.com"}); err != nil || len(*got) != 2 || (*got)[0] != "a@wso2.com" {
+		t.Errorf("holders = %v, %v", got, err)
+	}
+	many := []string{}
+	for i := 0; i < 11; i++ {
+		many = append(many, string(rune('a'+i))+"@wso2.com")
+	}
+	if _, err := budgetHolders(&many); err == nil {
+		t.Error("11 holders accepted")
 	}
 	// Rules: LINE needs a code, others none.
 	for _, in := range []domain.BudgetRuleInput{{RuleKind: "LINE"}, {RuleKind: "TEAM", LineCode: sp("SALES_EU")}, {RuleKind: "X"}, {RuleKind: "LINE", LineCode: sp("NOPE")}} {

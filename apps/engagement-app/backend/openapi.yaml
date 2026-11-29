@@ -4572,8 +4572,7 @@ components:
         functionName: { type: string }
         subFunction: { type: string }
         name: { type: string, description: '"Sales: EU", "R&D: ...", "G&A: ..." or the bare sub-function.' }
-        holderName: { type: string, nullable: true }
-        holderEmail: { type: string, nullable: true }
+        holderEmails: { type: array, items: { type: string }, description: Work emails of the holders, sorted. Empty for callers without budget view or edit access. }
         amountUsd: { type: number }
         status: { type: string, enum: [Active, Retired] }
         sortOrder: { type: integer }
@@ -4586,8 +4585,7 @@ components:
         code: { type: string, description: 'Create only, 1 to 40 of A-Z, 0-9 and underscore after normalising.' }
         functionName: { type: string, maxLength: 100 }
         subFunction: { type: string, maxLength: 150 }
-        holderName: { type: string, nullable: true }
-        holderEmail: { type: string, nullable: true }
+        holderEmails: { type: array, maxItems: 10, items: { type: string }, description: 'When present, replaces the holders (valid emails, de-duplicated case-insensitively).' }
         amountUsd: { type: number, minimum: 0 }
         sortOrder: { type: integer }
         status: { type: string, enum: [Active, Retired], description: Update only and required there. }
@@ -4640,7 +4638,7 @@ components:
           properties:
             lineId: { type: integer }
             name: { type: string }
-            holderName: { type: string, nullable: true }
+            holderEmails: { type: array, items: { type: string } }
             budgetUsd: { type: number }
             spentUsd: { type: number }
             committedUsd: { type: number }
@@ -4682,7 +4680,7 @@ components:
               code: { type: string }
               functionName: { type: string }
               name: { type: string }
-              holderName: { type: string, nullable: true }
+              holderEmails: { type: array, items: { type: string } }
               status: { type: string }
               budgetUsd: { type: number }
               spentUsd: { type: number }

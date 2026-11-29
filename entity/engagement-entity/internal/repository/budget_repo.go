@@ -110,20 +110,65 @@ func (r *budgetRepo) Years(ctx context.Context) ([]domain.BudgetYear, error) {
 	return out, rows.Err()
 }
 
-const budgetLineCols = `l.id, l.budget_year, l.code, l.function_name, l.sub_function, l.holder_name, l.holder_email,
+const budgetLineCols = `l.id, l.budget_year, l.code, l.function_name, l.sub_function,
 	l.amount_usd, l.status, l.sort_order, l.updated_by, DATE_FORMAT(l.updated_at, '%Y-%m-%dT%H:%i:%s')`
 
 func scanBudgetLine(sc interface{ Scan(...any) error }) (domain.BudgetLine, error) {
 	var (
-		l                           domain.BudgetLine
-		holder, email, updBy, updAt sql.NullString
+		l            domain.BudgetLine
+		updBy, updAt sql.NullString
 	)
-	if err := sc.Scan(&l.ID, &l.Year, &l.Code, &l.FunctionName, &l.SubFunction, &holder, &email,
+	if err := sc.Scan(&l.ID, &l.Year, &l.Code, &l.FunctionName, &l.SubFunction,
 		&l.AmountUSD, &l.Status, &l.SortOrder, &updBy, &updAt); err != nil {
 		return l, err
 	}
-	l.HolderName, l.HolderEmail, l.UpdatedBy, l.UpdatedAt = nullStr(holder), nullStr(email), nullStr(updBy), nullStr(updAt)
+	l.HolderEmails = []string{}
+	l.UpdatedBy, l.UpdatedAt = nullStr(updBy), nullStr(updAt)
 	return l, nil
+}
+
+// fillHolders sets HolderEmails (sorted) of each line from budget_line_holder.
+func (r *budgetRepo) fillHolders(ctx context.Context, lines []domain.BudgetLine) error {
+	if len(lines) == 0 {
+		return nil
+	}
+	at := make(map[int]int, len(lines))
+	ids := make([]int, len(lines))
+	for i, l := range lines {
+		at[l.ID], ids[i] = i, l.ID
+	}
+	rows, err := r.travel.QueryContext(ctx, `SELECT line_id, email FROM budget_line_holder
+		WHERE line_id IN (`+Placeholders(len(ids))+`) ORDER BY line_id, email`, Args(ids)...)
+	if err != nil {
+		return fmt.Errorf("budget.fillHolders: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			id    int
+			email string
+		)
+		if err := rows.Scan(&id, &email); err != nil {
+			return fmt.Errorf("budget.fillHolders scan: %w", err)
+		}
+		if i, ok := at[id]; ok {
+			lines[i].HolderEmails = append(lines[i].HolderEmails, email)
+		}
+	}
+	return rows.Err()
+}
+
+// replaceHolders makes emails the holders of line id, in tx.
+func replaceHolders(ctx context.Context, tx *sql.Tx, id int64, emails []string) error {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM budget_line_holder WHERE line_id = ?`, id); err != nil {
+		return fmt.Errorf("budget.replaceHolders delete: %w", err)
+	}
+	for _, e := range emails {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO budget_line_holder (line_id, email) VALUES (?, ?)`, id, e); err != nil {
+			return fmt.Errorf("budget.replaceHolders insert: %w", err)
+		}
+	}
+	return nil
 }
 
 func (r *budgetRepo) Lines(ctx context.Context, year int, includeRetired bool) ([]domain.BudgetLine, error) {
@@ -150,7 +195,14 @@ func (r *budgetRepo) Lines(ctx context.Context, year int, includeRetired bool) (
 		}
 		out = append(out, l)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	if err := r.fillHolders(ctx, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (r *budgetRepo) Line(ctx context.Context, id int) (domain.BudgetLine, error) {
@@ -161,7 +213,11 @@ func (r *budgetRepo) Line(ctx context.Context, id int) (domain.BudgetLine, error
 	if err != nil {
 		return l, fmt.Errorf("budget.Line: %w", err)
 	}
-	return l, nil
+	one := []domain.BudgetLine{l}
+	if err := r.fillHolders(ctx, one); err != nil {
+		return l, err
+	}
+	return one[0], nil
 }
 
 func (r *budgetRepo) LineCodeExists(ctx context.Context, code string) (bool, error) {
@@ -181,9 +237,9 @@ func (r *budgetRepo) CreateLine(ctx context.Context, in domain.BudgetLineCreateR
 	var id int64
 	err := WithTx(ctx, r.travel, func(tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `INSERT INTO budget_line (budget_year, code, function_name, sub_function,
-				holder_name, holder_email, amount_usd, status, sort_order, created_by)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			in.Year, in.Code, in.FunctionName, in.SubFunction, budgetNullable(in.HolderName), budgetNullable(in.HolderEmail),
+				amount_usd, status, sort_order, created_by)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			in.Year, in.Code, in.FunctionName, in.SubFunction,
 			in.AmountUSD, domain.BudgetLineActive, in.SortOrder, nullableActor(in.CreatedBy))
 		if err != nil {
 			if budgetIsDuplicate(err) {
@@ -193,6 +249,11 @@ func (r *budgetRepo) CreateLine(ctx context.Context, in domain.BudgetLineCreateR
 		}
 		if id, err = res.LastInsertId(); err != nil {
 			return fmt.Errorf("budget.CreateLine id: %w", err)
+		}
+		if in.HolderEmails != nil {
+			if err := replaceHolders(ctx, tx, id, *in.HolderEmails); err != nil {
+				return err
+			}
 		}
 		return audit.Inserted("budget_line", "id", id).Record(ctx, tx, budgetAudit(audit.Create, "budget_line", in.CreatedBy))
 	})
@@ -212,12 +273,17 @@ func (r *budgetRepo) UpdateLine(ctx context.Context, id int, in domain.BudgetLin
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE budget_line SET function_name = ?, sub_function = ?, holder_name = ?,
-				holder_email = ?, amount_usd = ?, sort_order = ?, status = ?, updated_by = ?, updated_at = NOW()
+		if _, err := tx.ExecContext(ctx, `UPDATE budget_line SET function_name = ?, sub_function = ?,
+				amount_usd = ?, sort_order = ?, status = ?, updated_by = ?, updated_at = NOW()
 			WHERE id = ?`,
-			in.FunctionName, in.SubFunction, budgetNullable(in.HolderName), budgetNullable(in.HolderEmail),
+			in.FunctionName, in.SubFunction,
 			in.AmountUSD, in.SortOrder, in.Status, nullableActor(in.UpdatedBy), id); err != nil {
 			return fmt.Errorf("budget.UpdateLine: %w", err)
+		}
+		if in.HolderEmails != nil {
+			if err := replaceHolders(ctx, tx, int64(id), *in.HolderEmails); err != nil {
+				return err
+			}
 		}
 		return t.Record(ctx, tx, budgetAudit(audit.Update, "budget_line", in.UpdatedBy))
 	})

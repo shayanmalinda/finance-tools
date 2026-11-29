@@ -49,9 +49,9 @@ func TestBudgetClient(t *testing.T) {
 	if ys, err := c.BudgetYears(ctx); err != nil || len(ys) != 1 || ys[0].Year != 2027 || !ys[0].IsActive || got.uri != "/budgets/years" {
 		t.Errorf("years %+v %v %s", ys, err, got.uri)
 	}
-	c, got = budgetServer(t, `{"lines":[{"id":7,"year":2027,"code":"SALES_EU","functionName":"Sales","subFunction":"EU","holderName":null,"amountUsd":75000.5,"status":"Active","sortOrder":30}]}`)
+	c, got = budgetServer(t, `{"lines":[{"id":7,"year":2027,"code":"SALES_EU","functionName":"Sales","subFunction":"EU","holderEmails":["a@wso2.com"],"amountUsd":75000.5,"status":"Active","sortOrder":30}]}`)
 	ls, err := c.BudgetLines(ctx, 2027, true)
-	if err != nil || len(ls) != 1 || ls[0].AmountUSD != 75000.5 || ls[0].HolderName != nil || got.uri != "/budgets/lines?includeRetired=true&year=2027" {
+	if err != nil || len(ls) != 1 || ls[0].AmountUSD != 75000.5 || len(ls[0].HolderEmails) != 1 || got.uri != "/budgets/lines?includeRetired=true&year=2027" {
 		t.Errorf("lines %+v %v %s", ls, err, got.uri)
 	}
 
