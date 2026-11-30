@@ -1086,8 +1086,23 @@ func (s *BudgetService) SetTripLine(ctx context.Context, p domain.Perms, jobNumb
 	if err != nil {
 		return domain.TripBudgetView{}, err
 	}
-	if !budgetSetLine(p) && !s.mayChooseAfterRejection(ctx, p, before) {
-		return domain.TripBudgetView{}, engagementForbidden()
+	if !budgetSetLine(p) {
+		if !s.mayChooseAfterRejection(ctx, p, before) {
+			return domain.TripBudgetView{}, engagementForbidden()
+		}
+		// An allocator cannot clear the line or move to a line that needs no
+		// approval: that would bypass the owners. The Travel Team can.
+		if lineID == nil || (before.BudgetLineID != nil && *before.BudgetLineID == *lineID) {
+			return domain.TripBudgetView{}, &apierror.ValidationError{Msg: "Choose another budget line."}
+		}
+		if !s.lineNeedsApproval(ctx, *lineID) {
+			return domain.TripBudgetView{}, &apierror.ForbiddenError{Msg: "Ask the Travel Team to choose a line that needs no approval."}
+		}
+	}
+	if allocStr(before.ApprovalStatus) == domain.BudgetApprovalRejected {
+		// The entity resets the decision on a line change: keep it in the log.
+		slog.InfoContext(ctx, "budget line changed after rejection", "job", jobNumber, "by", p.Email, "previousLine", before.BudgetLineID,
+			"newLine", lineID, "rejectedBy", allocStr(before.ApprovalDecidedBy), "rejectedAt", allocStr(before.ApprovalDecidedAt), "reason", allocStr(before.ApprovalReason))
 	}
 	tb, err := s.entity.SetBudgetTrip(ctx, jobNumber, lineID, p.Email)
 	if err != nil {
@@ -1111,6 +1126,20 @@ func (s *BudgetService) SetTripLine(ctx context.Context, p domain.Perms, jobNumb
 		return *v, nil
 	}
 	return domain.TripBudgetView{JobNumber: tb.JobNumber, Source: domain.BudgetSourceNone, CanEdit: true, Approval: approvalView(tb)}, nil
+}
+
+// lineNeedsApproval is true when the line requires approval and has an owner.
+func (s *BudgetService) lineNeedsApproval(ctx context.Context, id int) bool {
+	lines, err := s.allLines(ctx)
+	if err != nil {
+		return false
+	}
+	for _, l := range lines {
+		if l.ID == id {
+			return l.ApprovalRequired && len(l.HolderEmails) > 0
+		}
+	}
+	return false
 }
 
 // lineChange is who put a trip on a new line after the allocation: the first

@@ -132,15 +132,28 @@ func TestBudgetApproval_RejectKeepsTheTripAndTheAllocatorPicksAnotherLine(t *tes
 		!strings.Contains(snd.sent[1].Content["description"], "owners of Sales: EU") {
 		t.Fatalf("variant = %+v", snd.sent[1:])
 	}
-	// Back to Rejected for the next step: Sales APAC has no owner, so no approval and no email.
+	// Back to Rejected. An allocator cannot clear the line, keep the same one, or move to a line that
+	// needs no approval (Sales APAC has no owner): that would bypass the owners. The Travel Team can.
 	tr := f.trips["TRV-1"]
 	rejected := "Rejected"
 	one := 1
 	tr.ApprovalStatus, tr.BudgetLineID = &rejected, &one
 	f.trips["TRV-1"] = tr
-	v, err := svc.SetTripLine(ctx, allocatorPerms(), "TRV-1", ip(2))
+	if _, err := svc.SetTripLine(ctx, allocatorPerms(), "TRV-1", nil); !isBad(err) {
+		t.Errorf("allocator clearing: %v, want 400", err)
+	}
+	if _, err := svc.SetTripLine(ctx, allocatorPerms(), "TRV-1", ip(1)); !isBad(err) {
+		t.Errorf("allocator same line: %v, want 400", err)
+	}
+	if _, err := svc.SetTripLine(ctx, allocatorPerms(), "TRV-1", ip(2)); !isForbidden(err) || !strings.Contains(err.Error(), "Ask the Travel Team to choose a line that needs no approval.") {
+		t.Errorf("allocator to a no-approval line: %v, want 403", err)
+	}
+	if f.trips["TRV-1"].ApprovalStatus == nil || *f.trips["TRV-1"].ApprovalStatus != "Rejected" {
+		t.Errorf("a refused change altered the trip: %+v", f.trips["TRV-1"].ApprovalStatus)
+	}
+	v, err := svc.SetTripLine(ctx, budgetPerms(1), "TRV-1", ip(2))
 	if err != nil || v.Approval != nil {
-		t.Fatalf("allocator: %+v, %v", v, err)
+		t.Fatalf("Travel Team: %+v, %v", v, err)
 	}
 	svc.wait()
 	if len(snd.sent) != 2 {
