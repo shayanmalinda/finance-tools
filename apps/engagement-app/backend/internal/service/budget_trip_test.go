@@ -41,7 +41,7 @@ func TestBudgetTripViewAndSetLine(t *testing.T) {
 	if v := svc.TripView(ctx, budgetPerms(35), "TRV-1"); v == nil || !v.NeedsLine || v.Source != "NONE" || v.CanEdit || *v.Year != 2027 {
 		t.Errorf("no row = %+v", v)
 	}
-	if v := svc.TripView(ctx, budgetPerms(6), "TRV-2"); v == nil || v.Line.Name != "Sales: EU" || v.Suggested.Name != "Sales: APAC" || v.NeedsLine || !v.CanEdit || v.Source != "REGION" {
+	if v := svc.TripView(ctx, budgetPerms(5), "TRV-2"); v == nil || v.Line.Name != "Sales: EU" || v.Suggested.Name != "Sales: APAC" || v.NeedsLine || !v.CanEdit || v.Source != "REGION" {
 		t.Errorf("with row = %+v", v)
 	}
 	if v := svc.TripView(ctx, budgetPerms(35), "TRV-3"); v != nil {

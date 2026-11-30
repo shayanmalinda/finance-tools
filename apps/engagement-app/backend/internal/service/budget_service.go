@@ -162,10 +162,11 @@ func budgetAdmin(p domain.Perms) bool {
 
 // budgetView may see the summary and the Needs a Budget Line list. Travel 29
 // is included: the owner picks lines from the email link.
-func budgetView(p domain.Perms) bool { return budgetAdmin(p) || p.Travel.Any(1, 4, 5, 6, 29, 35) }
+// Travel Agents (Travel 4 and 6 only) neither see budgets nor set lines.
+func budgetView(p domain.Perms) bool { return budgetAdmin(p) || p.Travel.Any(1, 5, 29, 35) }
 
 // budgetSetLine may choose the line of an existing trip.
-func budgetSetLine(p domain.Perms) bool { return p.Travel.Any(1, 4, 5, 6, 29) }
+func budgetSetLine(p domain.Perms) bool { return p.Travel.Any(1, 5, 29) }
 
 func budgetBad(msg string) error { return &apierror.ValidationError{Msg: msg} }
 

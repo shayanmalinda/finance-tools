@@ -38,7 +38,7 @@ func (budgetRouteEntity) RolePrivileges(_ context.Context, app domain.App) (map[
 	if app == domain.AppAllocations {
 		return map[string][]int{"wso2-employees": {1}, "allocator": {16}, "app-allocations-admin-super": {23}}, nil
 	}
-	return map[string][]int{"travel-finance": {35}, "travel-team": {6}, "app-travel-admin-super": {29}}, nil
+	return map[string][]int{"travel-finance": {35}, "travel-team": {1, 5}, "travel-agent": {4, 6}, "app-travel-admin-super": {29}}, nil
 }
 
 func (budgetRouteEntity) RetireBudgetLine(context.Context, int, string) error { return nil }
@@ -145,6 +145,14 @@ func TestBudgetRoutes_Gates(t *testing.T) {
 	team := newBudgetRouter(true, "travel-team")
 	if got := status(team, http.MethodPut, "/travel-requests/TRV-1/budget-line", `{"budgetLineId":1}`); got != http.StatusOK {
 		t.Errorf("team set line = %d", got)
+	}
+	// Travel Agents neither see budgets nor set a trip's line.
+	agent := newBudgetRouter(true, "travel-agent")
+	if got := status(agent, http.MethodPut, "/travel-requests/TRV-1/budget-line", `{"budgetLineId":1}`); got != http.StatusForbidden {
+		t.Errorf("agent set line = %d", got)
+	}
+	if got := status(agent, http.MethodGet, "/budgets/summary", ""); got != http.StatusForbidden {
+		t.Errorf("agent summary = %d", got)
 	}
 	one := newBudgetRouter(true, "app-travel-admin-super")
 	if got := status(one, http.MethodDelete, "/budgets/lines/1", ""); got != http.StatusForbidden {

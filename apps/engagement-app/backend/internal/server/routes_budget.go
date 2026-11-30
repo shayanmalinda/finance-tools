@@ -62,7 +62,7 @@ func registerBudgetRoutes(a *area) {
 	}
 	h := handler.NewBudgetHandler(a.budgets)
 	alloc := func(ids ...int) domain.Gate { return domain.Gate{domain.AppAllocations: ids} }
-	viewGate := domain.Gate{domain.AppAllocations: {23}, domain.AppTravel: {1, 4, 5, 6, 29, 35}}
+	viewGate := domain.Gate{domain.AppAllocations: {23}, domain.AppTravel: {1, 5, 29, 35}}
 	adminGate := domain.Gate{domain.AppAllocations: {23}, domain.AppTravel: {29}}
 
 	// The preview is for whoever allocates; the service applies no other rule.
@@ -80,5 +80,5 @@ func registerBudgetRoutes(a *area) {
 	a.handle("GET /budgets/allocation-type-rules", domain.Gate{domain.AppAllocations: {23, 25}, domain.AppTravel: {29}}, h.AllocationTypeRules)
 	a.handle("PUT /budgets/allocation-type-rules/{allocationTypeId}", adminGate, h.SaveAllocationTypeRule)
 	a.handle("GET /budgets/needs-line", viewGate, h.NeedsLine)
-	a.handle("PUT /travel-requests/{jobNumber}/budget-line", domain.Gate{domain.AppTravel: {1, 4, 5, 6, 29}}, h.SetTripLine)
+	a.handle("PUT /travel-requests/{jobNumber}/budget-line", domain.Gate{domain.AppTravel: {1, 5, 29}}, h.SetTripLine)
 }
