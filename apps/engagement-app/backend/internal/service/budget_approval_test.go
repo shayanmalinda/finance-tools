@@ -81,7 +81,7 @@ func TestBudgetApproval_AnyOneOwnerApprovesOnceAndEveryoneIsTold(t *testing.T) {
 	}
 	m := snd.sent[0]
 	if m.NotificationType != email.BudgetApproved || strings.Join(m.To, ",") != "owner1@wso2.com,owner2@wso2.com" ||
-		strings.Join(m.CC, ",") != "alloc@wso2.com,travel@example.com,agent@acme.com" ||
+		strings.Join(m.CC, ",") != "alloc@wso2.com,travel@example.com" ||
 		!strings.Contains(m.Content["description"], "You can now arrange travel.") ||
 		m.Content["action_link"] != "https://one.example/finance/engagement-app/travel-requests/TRV-1/info" {
 		t.Errorf("approved email = To %v CC %v %v", m.To, m.CC, m.Content)
@@ -106,7 +106,7 @@ func TestBudgetApproval_RejectKeepsTheTripAndTheAllocatorPicksAnotherLine(t *tes
 		t.Errorf("the trip was not kept: %+v", f.trips["TRV-1"].Status)
 	}
 	m := snd.sent[0]
-	if m.NotificationType != email.BudgetRejected || strings.Join(m.CC, ",") != "alloc@wso2.com,travel@example.com,agent@acme.com" ||
+	if m.NotificationType != email.BudgetRejected || strings.Join(m.CC, ",") != "alloc@wso2.com,travel@example.com" ||
 		!strings.Contains(m.Content["details_html"], "Over budget") {
 		t.Errorf("rejected email = CC %v %v", m.CC, m.Content)
 	}

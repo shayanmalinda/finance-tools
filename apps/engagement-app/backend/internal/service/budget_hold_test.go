@@ -99,3 +99,27 @@ func TestFinanceAgentCannotAddWhileBudgetApprovalHolds(t *testing.T) {
 		t.Errorf("not held: %v", err)
 	}
 }
+
+// The Travel Team cannot assign or change the Travel Agent while the budget
+// approval is Pending or Rejected (409), and can once it is approved or absent.
+func TestTravelAgentAssignmentWaitsForBudgetApproval(t *testing.T) {
+	ctx := context.Background()
+	for hold, want := range map[string]string{
+		"Pending":  "This trip is waiting for budget approval. Assign a Travel Agent once it is approved.",
+		"Rejected": "This trip's budget was rejected. Choose another budget line first.",
+	} {
+		f := newTravelFixture(travelTrip(domain.TravelStatusNew, nil))
+		f.svc = NewTravelService(f.entity, travelFakeHR{}, f.mail, TravelOptions{Now: travelNow, Budgets: holdHooks{hold: hold}})
+		_, err := f.svc.Update(ctx, travelTeam, "TRV-2026-10-1246", domain.TravelRequestUpdate{
+			Status: travelP("In Progress"), Agency: travelP("Acorn Travels"), Visa: travelP("301")})
+		if !travelIs[*apierror.ConflictError](err) || err.Error() != want {
+			t.Errorf("%s: assign err = %v, want 409 %q", hold, err, want)
+		}
+	}
+	f := newTravelFixture(travelTrip(domain.TravelStatusNew, nil))
+	f.svc = NewTravelService(f.entity, travelFakeHR{}, f.mail, TravelOptions{Now: travelNow, Budgets: holdHooks{}})
+	if _, err := f.svc.Update(ctx, travelTeam, "TRV-2026-10-1246", domain.TravelRequestUpdate{
+		Status: travelP("In Progress"), Agency: travelP("Acorn Travels"), Visa: travelP("301")}); err != nil {
+		t.Errorf("not held assign: %v", err)
+	}
+}

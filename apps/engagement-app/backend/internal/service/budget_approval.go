@@ -67,6 +67,15 @@ func budgetHoldMessage(hold string) string {
 	return "This travel request is waiting for budget approval, so it cannot be updated yet."
 }
 
+// budgetAssignMessage is what the Travel Team is told when assigning a Travel
+// Agent to a held trip.
+func budgetAssignMessage(hold string) string {
+	if hold == domain.BudgetApprovalRejected {
+		return "This trip's budget was rejected. Choose another budget line first."
+	}
+	return "This trip is waiting for budget approval. Assign a Travel Agent once it is approved."
+}
+
 // budgetOwns reports whether addr is one of the line's owners.
 func budgetOwns(l engagemententity.BudgetLine, addr string) bool {
 	for _, e := range l.HolderEmails {
@@ -304,7 +313,7 @@ func (s *BudgetService) approvalTrip(tb engagemententity.BudgetTrip, l engagemen
 			Country: allocStr(tb.Country), StartDate: allocStr(tb.StartDate), EndDate: allocStr(tb.EndDate),
 			Engagement: strings.TrimSpace(allocStr(tb.EngagementID) + " " + allocStr(tb.CustomerName)), AllocationType: allocStr(tb.EngagementType)},
 		EngagementID: allocStr(tb.EngagementID), Customer: allocStr(tb.CustomerName),
-		Line: budgetLineName(l), Owners: l.HolderEmails, Allocator: allocStr(tb.AddedBy), AgentEmails: tb.AgentEmails,
+		Line: budgetLineName(l), Owners: l.HolderEmails, Allocator: allocStr(tb.AddedBy),
 		Decider: decider, Reason: reason}
 }
 

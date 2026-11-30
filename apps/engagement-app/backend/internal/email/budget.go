@@ -129,11 +129,9 @@ type BudgetApprovalTrip struct {
 	AfterRejection  bool
 	PreviousLine    string
 	RejectionReason string
-	// Owners are the To. Allocator is the CC. AgentEmails are the people of
-	// the assigned travel agency, copied on a decision.
-	Owners      []string
-	Allocator   string
-	AgentEmails []string
+	// Owners are the To. Allocator is the CC.
+	Owners    []string
+	Allocator string
 	// Decider and Reason describe a decision.
 	Decider string
 	Reason  string
@@ -250,15 +248,15 @@ func BudgetApprovalNeededMessage(s BudgetApprovalSettings, t BudgetApprovalTrip)
 }
 
 // BudgetDecisionMessage tells everyone involved that a trip was approved or
-// rejected. To: the owners, so co-owners know it is handled. CC: the allocator,
-// the Travel Team and the assigned travel agent's people.
+// rejected. To: the owners, so co-owners know it is handled. CC: the allocator
+// and the Travel Team.
 func BudgetDecisionMessage(s BudgetApprovalSettings, t BudgetApprovalTrip, approved bool) Message {
 	team := strings.TrimSpace(s.TravelGroup)
 	if team == "" {
 		team = strings.TrimSpace(s.AllocationsGroup)
 	}
 	to := append([]string{}, t.Owners...)
-	cc := budgetCC(to, append([]string{t.Allocator, team}, t.AgentEmails...)...)
+	cc := budgetCC(to, t.Allocator, team)
 	title, kind, label, desc := "Budget Approved", BudgetApproved, "View Travel Request", ""
 	details := budgetApprovalDetails(t)
 	link := TravelActionLink(s.AppBaseURL, t.JobNumber, "info")

@@ -546,6 +546,13 @@ func (s *travelService) Update(ctx context.Context, p domain.Perms, jobNumber st
 	agentChanged := !travelSameID(agentID, before.TravelAgentID)
 	visaChanged := !travelSameID(visaID, before.VisaID)
 
+	// The Travel Team assigns or changes the agent only once the budget is approved.
+	if agentChanged && agentID != nil && s.opts.Budgets != nil {
+		if hold := s.opts.Budgets.ApprovalHold(ctx, jobNumber); hold != "" {
+			return domain.TravelRequestDetail{}, &apierror.ConflictError{Msg: budgetAssignMessage(hold)}
+		}
+	}
+
 	assign := before.Status == domain.TravelStatusNew && p.Travel.Has(travelPrivNewRequests)
 	if assign {
 		if in.Status == nil || (newStatus == domain.TravelStatusInProgress && (agentID == nil || visaID == nil)) {

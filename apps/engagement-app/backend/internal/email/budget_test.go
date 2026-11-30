@@ -60,7 +60,7 @@ func approvalTrip() BudgetApprovalTrip {
 	return BudgetApprovalTrip{BudgetLineTrip: BudgetLineTrip{JobNumber: "TRV-2027-01-0042", TravellerName: "Jane Doe", TravellerEmail: "jane@example.com",
 		Country: "Sri Lanka", StartDate: "2027-01-18", EndDate: "2027-01-22", Engagement: "E1 Acme", AllocationType: "Pre-Sale Engagement"},
 		Line: "R&D: Choreo Cloud", LeftUSD: &left, Owners: []string{"o1@example.com", "o2@example.com"}, Allocator: "alloc@example.com",
-		AgentEmails: []string{"agent@example.com", "o1@example.com"}, Decider: "o1@example.com", Reason: "Over budget"}
+		Decider: "o1@example.com", Reason: "Over budget"}
 }
 
 func TestBudgetApprovalNeededMessage(t *testing.T) {
@@ -86,13 +86,13 @@ func TestBudgetApprovalNeededMessage(t *testing.T) {
 }
 
 // A decision goes to the owners and copies the allocator, the Travel Team and
-// the agent's people, each once and never an owner twice.
+// each once and never an owner twice. The agent's people are not copied.
 func TestBudgetDecisionMessage_Recipients(t *testing.T) {
 	s := BudgetApprovalSettings{AppBaseURL: "https://one.wso2.com", TravelGroup: "travel@example.com", AllocationsGroup: "alloc-team@example.com"}
 	for name, approved := range map[string]bool{"approved": true, "rejected": false} {
 		m := BudgetDecisionMessage(s, approvalTrip(), approved)
 		if strings.Join(m.To, ",") != "o1@example.com,o2@example.com" ||
-			strings.Join(m.CC, ",") != "alloc@example.com,travel@example.com,agent@example.com" {
+			strings.Join(m.CC, ",") != "alloc@example.com,travel@example.com" {
 			t.Errorf("%s: To %v CC %v", name, m.To, m.CC)
 		}
 		if m.Content["action_link"] != "https://one.wso2.com/finance/engagement-app/travel-requests/TRV-2027-01-0042/info" {
@@ -109,7 +109,7 @@ func TestBudgetDecisionMessage_Recipients(t *testing.T) {
 	}
 	// No Travel Team address: the allocations team is copied, as in the allocation email.
 	s.TravelGroup = ""
-	if cc := strings.Join(BudgetDecisionMessage(s, approvalTrip(), true).CC, ","); cc != "alloc@example.com,alloc-team@example.com,agent@example.com" {
+	if cc := strings.Join(BudgetDecisionMessage(s, approvalTrip(), true).CC, ","); cc != "alloc@example.com,alloc-team@example.com" {
 		t.Errorf("fallback CC = %s", cc)
 	}
 }

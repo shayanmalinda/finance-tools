@@ -111,7 +111,7 @@ func previewSamples() (time.Time, []previewSample) {
 	bt := BudgetApprovalTrip{BudgetLineTrip: BudgetLineTrip{JobNumber: trip.JobNumber, TravellerName: trip.TravellerName, TravellerEmail: trip.TravellerEmail,
 		Country: trip.Country, StartDate: trip.StartDate, EndDate: trip.EndDate, Engagement: "INT00118 Bug Bash - Q4", AllocationType: "Bug Busting"},
 		Line: "Sales: EU", LeftUSD: &left, TypicalUSD: &typical, Owners: []string{"owner1@example.com", "owner2@example.com"},
-		Allocator: "allocator@example.com", AgentEmails: []string{"agent@example.com"}, Decider: "owner1@example.com", Reason: "The line is nearly used up."}
+		Allocator: "allocator@example.com", Decider: "owner1@example.com", Reason: "The line is nearly used up."}
 
 	samples := []previewSample{
 		{"marketingEvent-approval-needed", EngagementMessage(EngagementCreated, event, rec, actor), true},
