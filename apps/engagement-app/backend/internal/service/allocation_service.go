@@ -292,7 +292,7 @@ func (s *allocationService) Create(ctx context.Context, p domain.Perms, engageme
 	out.Allocation = s.toAllocation(p, saved, typeID, res.TravelJobNumber)
 
 	if email.AllocationMailInitiated(clearance, "") {
-		out.EmailsSent = s.sendAllocationEmail(ctx, eng, saved, clearance, "", p.Email)
+		out.EmailsSent = s.sendAllocationEmail(ctx, eng, saved, clearance, "", p.Email, awaitsBudgetApproval(out.Budget))
 	}
 	return out, nil
 }
@@ -486,11 +486,17 @@ func allocNilIfEmpty(items []domain.AllocationTimelineItem) []domain.AllocationT
 
 // ── Emails ──────────────────────────────────────────────────────────────────
 
+// awaitsBudgetApproval: the trip created by this allocation is Pending its owners' approval.
+func awaitsBudgetApproval(v any) bool {
+	b, _ := v.(*domain.TripBudgetView)
+	return b != nil && b.Approval != nil && b.Approval.Status == domain.BudgetApprovalPending
+}
+
 // sendAllocationEmail sends the legacy allocation email for a change to
 // clearance (from prev). Failures are logged; it reports whether an email
 // went out.
 func (s *allocationService) sendAllocationEmail(ctx context.Context, eng engagemententity.AllocationEngagement,
-	a engagemententity.AllocationRecord, clearance, prev, actor string) bool {
+	a engagemententity.AllocationRecord, clearance, prev, actor string, budgetApproval bool) bool {
 	d := email.AllocationEmailData{
 		EngagementTypeID: eng.EngagementTypeID, EngagementID: eng.ID, CustomerName: allocStr(eng.CustomerName),
 		OpportunityName: allocStr(eng.Title), ProductName: allocStr(eng.ProductName),
@@ -500,7 +506,7 @@ func (s *allocationService) sendAllocationEmail(ctx context.Context, eng engagem
 		OpportunityOwner: allocStr(eng.OpportunityOwner), TechnicalOwner: allocStr(eng.TechnicalOwner),
 		ContractsSigned: eng.ContractsSigned, EngagementScope: allocStr(eng.EngagementScope),
 		EngagementComment: allocStr(eng.Comment), ConsultantEmail: a.Email, ClearanceStatus: clearance,
-		PrevClearanceStatus: prev, TravelRequired: allocStr(a.IsTravelRequired) == "Yes",
+		PrevClearanceStatus: prev, TravelRequired: allocStr(a.IsTravelRequired) == "Yes", BudgetApproval: budgetApproval,
 		StartDate: a.StartDate, EndDate: a.EndDate, AllocationComment: allocStr(a.Comment), Actor: actor, Now: s.d.Now(),
 	}
 	for _, f := range eng.FundingSources {
@@ -615,7 +621,11 @@ func (s *allocationService) list(ctx context.Context, p domain.Perms, f domain.A
 	if len(allowed) == 0 {
 		return page, nil
 	}
-	res, err := s.d.Entity.SearchAllocations(ctx, engagemententity.AllocationSearchRequest{
+	states, err := budgetListStates(p, s.d.Budgets != nil, f.Budget)
+	if err != nil {
+		return page, err
+	}
+	res, err := s.d.Entity.SearchAllocations(ctx, engagemententity.AllocationSearchRequest{BudgetStates: states,
 		EngagementTypeIDs: allocSortedInts(allowed), ClearanceStatuses: f.ClearanceStatuses, Consultants: f.Consultants,
 		AllocationTypes: f.AllocationTypes, TravelRequired: f.TravelRequired, StartFrom: f.StartFrom, EndTo: f.EndTo,
 		Search: f.Search, Today: allocToday(s.d.Now()), Sort: domain.KnownSort(f.Sort, domain.AllocationSorts),
@@ -679,8 +689,10 @@ func (s *allocationService) toAllocation(p domain.Perms, a engagemententity.Allo
 	// The trip shown is the one just created, else the latest open one,
 	// else the latest (rows come ordered by job number).
 	job, latest := "", ""
+	approval := map[string]string{}
 	for _, t := range a.TravelRequests {
 		latest = t.JobNumber
+		approval[t.JobNumber] = allocStr(t.ApprovalStatus)
 		if allocStr(t.Status) != "Cancelled" {
 			job = t.JobNumber
 		}
@@ -693,6 +705,11 @@ func (s *allocationService) toAllocation(p domain.Perms, a engagemententity.Allo
 	}
 	if job != "" {
 		out.TravelRequest = &domain.AllocationTravelRequest{JobNumber: job, CanOpen: allocSeesTravel(p)}
+		if s.d.Budgets != nil {
+			st := approval[job]
+			out.TravelRequest.BudgetApproval = st
+			out.TravelRequest.CanChooseBudgetLine = st == domain.BudgetApprovalRejected && allocCanAllocate(p, typeID)
+		}
 	}
 	return out
 }
@@ -767,7 +784,7 @@ func (s *allocationService) UpdateStatus(ctx context.Context, p domain.Perms, id
 		if err != nil {
 			slog.ErrorContext(ctx, "allocation email not sent: engagement not read", "allocation", id, "err", err)
 		} else {
-			out.EmailsSent = s.sendAllocationEmail(ctx, eng, res.Allocation, next, prev, p.Email)
+			out.EmailsSent = s.sendAllocationEmail(ctx, eng, res.Allocation, next, prev, p.Email, awaitsBudgetApproval(out.Budget))
 		}
 	}
 	return out, nil

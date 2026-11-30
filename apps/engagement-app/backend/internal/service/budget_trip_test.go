@@ -67,14 +67,14 @@ func TestBudgetNeedsLine(t *testing.T) {
 	f.needs = engagemententity.BudgetNeedsLinePage{Total: 7, Items: []engagemententity.BudgetTrip{
 		{JobNumber: "TRV-1", TravellerEmail: sp("jane@wso2.com"), SuggestedLineID: ip(1), SuggestionSource: sp("REGION"), BudgetYear: ip(2027)}}}
 	svc := NewBudgetService(f, allocTestHR(), &allocFakeSender{}, nil, BudgetOptions{Now: func() time.Time { return budgetNow }})
-	page, err := svc.NeedsLine(context.Background(), budgetPerms(35), 0, 50, 0)
+	page, err := svc.NeedsLine(context.Background(), budgetPerms(35), 0, 50, 0, engagemententity.NeedsLineFilter{})
 	if err != nil || page.Total != 7 || len(page.Items) != 1 || *page.Items[0].TravellerName != "Jane Doe" || page.Items[0].Suggested.Name != "Sales: EU" {
 		t.Errorf("page = %+v %v", page, err)
 	}
-	if _, err := svc.NeedsLine(context.Background(), budgetPerms(29), 0, 50, 0); err != nil {
+	if _, err := svc.NeedsLine(context.Background(), budgetPerms(29), 0, 50, 0, engagemententity.NeedsLineFilter{}); err != nil {
 		t.Errorf("travel 29 view: %v", err)
 	}
-	if _, err := svc.NeedsLine(context.Background(), budgetPerms(), 0, 50, 0); !errorsIsForbidden(err) {
+	if _, err := svc.NeedsLine(context.Background(), budgetPerms(), 0, 50, 0, engagemententity.NeedsLineFilter{}); !errorsIsForbidden(err) {
 		t.Errorf("no travel privilege: %v", err)
 	}
 }

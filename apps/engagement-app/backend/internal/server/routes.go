@@ -145,6 +145,9 @@ func NewRouter(d Deps) http.Handler {
 		Reports: middleware.Limit(d.ReportMaxConcurrent), Converter: financeCurrency(d.Currency), mux: api}
 	a.Rates = service.NewRateCache(a.Converter, d.Now)
 	a.budgets = newBudgets(a)
+	if a.budgets != nil {
+		userInfoH.BudgetOwner = a.budgets.IsOwner
+	}
 	registerEngagementRoutes(a)
 	registerAllocationRoutes(a)
 	registerTravelRoutes(a)

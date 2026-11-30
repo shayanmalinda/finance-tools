@@ -258,7 +258,9 @@ func TestBudgetAccessMatrix(t *testing.T) {
 			t.Errorf("%s: set line = %v", c.name, got)
 		}
 	}
-	svc := newBudgetSvc(summaryFake(), nil, &allocFakeSender{}, 0)
+	fk := summaryFake()
+	fk.trips = map[string]engagemententity.BudgetTrip{"TRV-1": {JobNumber: "TRV-1"}}
+	svc := newBudgetSvc(fk, nil, &allocFakeSender{}, 0)
 	if _, err := svc.Summary(context.Background(), budgetPerms(29), 0); err != nil {
 		t.Errorf("travel 29 summary: %v", err)
 	}

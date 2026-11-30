@@ -65,7 +65,12 @@ type BudgetRepository interface {
 	// SetTripLine upserts the trip's row with chosen_by USER. year is the
 	// trip's budget year (nil when none holds its start date).
 	SetTripLine(ctx context.Context, jobNumber string, year, lineID *int, actor string) error
-	NeedsLine(ctx context.Context, year, limit, offset int) ([]domain.BudgetTrip, int, error)
+	NeedsLine(ctx context.Context, year, limit, offset int, f domain.BudgetNeedsLineFilter) ([]domain.BudgetTrip, int, error)
+	// Approvals lists trips with an approval status (not Cancelled), newest first.
+	Approvals(ctx context.Context, f domain.BudgetApprovalFilter) ([]domain.BudgetTrip, int, error)
+	// DecideApproval records Approved or Rejected for a trip that is still
+	// Pending on lineID; false when it is not (already decided, or the line changed).
+	DecideApproval(ctx context.Context, jobNumber string, lineID int, in domain.BudgetApprovalRequest) (bool, error)
 	Ledger(ctx context.Context, f domain.BudgetLedgerFilter) (domain.BudgetLedger, error)
 }
 
@@ -110,8 +115,15 @@ func (r *budgetRepo) Years(ctx context.Context) ([]domain.BudgetYear, error) {
 	return out, rows.Err()
 }
 
-const budgetLineCols = `l.id, l.budget_year, l.code, l.function_name, l.sub_function,
-	l.amount_usd, l.status, l.sort_order, l.updated_by, DATE_FORMAT(l.updated_at, '%Y-%m-%dT%H:%i:%s')`
+// budgetLineCols reads approval_required only once v1.2.2 has run.
+func budgetLineCols() string {
+	approval := "0"
+	if HasBudgetApproval() {
+		approval = "l.approval_required"
+	}
+	return `l.id, l.budget_year, l.code, l.function_name, l.sub_function,
+	l.amount_usd, l.status, l.sort_order, l.updated_by, DATE_FORMAT(l.updated_at, '%Y-%m-%dT%H:%i:%s'), ` + approval
+}
 
 func scanBudgetLine(sc interface{ Scan(...any) error }) (domain.BudgetLine, error) {
 	var (
@@ -119,7 +131,7 @@ func scanBudgetLine(sc interface{ Scan(...any) error }) (domain.BudgetLine, erro
 		updBy, updAt sql.NullString
 	)
 	if err := sc.Scan(&l.ID, &l.Year, &l.Code, &l.FunctionName, &l.SubFunction,
-		&l.AmountUSD, &l.Status, &l.SortOrder, &updBy, &updAt); err != nil {
+		&l.AmountUSD, &l.Status, &l.SortOrder, &updBy, &updAt, &l.ApprovalRequired); err != nil {
 		return l, err
 	}
 	l.HolderEmails = []string{}
@@ -155,6 +167,10 @@ func (r *budgetRepo) fillHolders(ctx context.Context, lines []domain.BudgetLine)
 			lines[i].HolderEmails = append(lines[i].HolderEmails, email)
 		}
 	}
+	// A line never requires approval without an owner.
+	for i := range lines {
+		lines[i].ApprovalRequired = lines[i].ApprovalRequired && len(lines[i].HolderEmails) > 0
+	}
 	return rows.Err()
 }
 
@@ -172,7 +188,7 @@ func replaceHolders(ctx context.Context, tx *sql.Tx, id int64, emails []string) 
 }
 
 func (r *budgetRepo) Lines(ctx context.Context, year int, includeRetired bool) ([]domain.BudgetLine, error) {
-	q := `SELECT ` + budgetLineCols + ` FROM budget_line AS l WHERE 1 = 1`
+	q := `SELECT ` + budgetLineCols() + ` FROM budget_line AS l WHERE 1 = 1`
 	var args []any
 	if year > 0 {
 		q += ` AND l.budget_year = ?`
@@ -206,7 +222,7 @@ func (r *budgetRepo) Lines(ctx context.Context, year int, includeRetired bool) (
 }
 
 func (r *budgetRepo) Line(ctx context.Context, id int) (domain.BudgetLine, error) {
-	l, err := scanBudgetLine(r.travel.QueryRowContext(ctx, `SELECT `+budgetLineCols+` FROM budget_line AS l WHERE l.id = ?`, id))
+	l, err := scanBudgetLine(r.travel.QueryRowContext(ctx, `SELECT `+budgetLineCols()+` FROM budget_line AS l WHERE l.id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return l, ErrBudgetNotFound
 	}
@@ -241,6 +257,12 @@ func (r *budgetRepo) CreateLine(ctx context.Context, in domain.BudgetLineCreateR
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 			in.Year, in.Code, in.FunctionName, in.SubFunction,
 			in.AmountUSD, domain.BudgetLineActive, in.SortOrder, nullableActor(in.CreatedBy))
+		if err == nil && in.ApprovalRequired != nil && *in.ApprovalRequired && HasBudgetApproval() {
+			var id int64
+			if id, err = res.LastInsertId(); err == nil {
+				_, err = tx.ExecContext(ctx, `UPDATE budget_line SET approval_required = 1 WHERE id = ?`, id)
+			}
+		}
 		if err != nil {
 			if budgetIsDuplicate(err) {
 				return &apierror.ConflictError{Msg: "A budget line with this code already exists for the year."}
@@ -279,6 +301,11 @@ func (r *budgetRepo) UpdateLine(ctx context.Context, id int, in domain.BudgetLin
 			in.FunctionName, in.SubFunction,
 			in.AmountUSD, in.SortOrder, in.Status, nullableActor(in.UpdatedBy), id); err != nil {
 			return fmt.Errorf("budget.UpdateLine: %w", err)
+		}
+		if in.ApprovalRequired != nil && HasBudgetApproval() {
+			if _, err := tx.ExecContext(ctx, `UPDATE budget_line SET approval_required = ? WHERE id = ?`, *in.ApprovalRequired, id); err != nil {
+				return fmt.Errorf("budget.UpdateLine approval: %w", err)
+			}
 		}
 		if in.HolderEmails != nil {
 			if err := replaceHolders(ctx, tx, int64(id), *in.HolderEmails); err != nil {
@@ -457,7 +484,17 @@ func (r *budgetRepo) SetEngagementLine(ctx context.Context, engagementID string,
 	})
 }
 
-const budgetTripCols = `t.job_number, t.traveller_email, ` + dashboardTripCountry + `,
+// budgetTripCols reads the approval fields only once v1.2.2 has run.
+func budgetTripCols() string {
+	approval := `NULL, NULL, NULL, NULL`
+	if HasBudgetApproval() {
+		approval = `tb.approval_status, tb.approval_reason, tb.approval_decided_by,
+	DATE_FORMAT(tb.approval_decided_at, '%Y-%m-%dT%H:%i:%s')`
+	}
+	return budgetTripBaseCols + `, t.added_by, ` + approval
+}
+
+const budgetTripBaseCols = `t.job_number, t.traveller_email, ` + dashboardTripCountry + `,
 	DATE_FORMAT(t.start_date, '%Y-%m-%d'), DATE_FORMAT(t.end_date, '%Y-%m-%d'), t.status, t.engagement_id,
 	t.engagement_type, t.customer_name,
 	COALESCE(tb.budget_year, (SELECT y.budget_year FROM budget_year AS y
@@ -472,12 +509,15 @@ func scanBudgetTrip(sc interface{ Scan(...any) error }) (domain.BudgetTrip, erro
 		b                                          domain.BudgetTrip
 		email, country, status, eng, engType, cust sql.NullString
 		src, by                                    sql.NullString
+		addedBy, apStatus, apReason, apBy, apAt    sql.NullString
 		year, line, sug                            sql.NullInt64
 	)
 	if err := sc.Scan(&b.JobNumber, &email, &country, &b.StartDate, &b.EndDate, &status, &eng, &engType, &cust,
-		&year, &line, &sug, &src, &by, &b.RateDate, &b.HasRow); err != nil {
+		&year, &line, &sug, &src, &by, &b.RateDate, &b.HasRow, &addedBy, &apStatus, &apReason, &apBy, &apAt); err != nil {
 		return b, err
 	}
+	b.AddedBy, b.ApprovalStatus, b.ApprovalReason = nullStr(addedBy), nullStr(apStatus), nullStr(apReason)
+	b.ApprovalDecidedBy, b.ApprovalDecidedAt = nullStr(apBy), nullStr(apAt)
 	b.TravellerEmail, b.Country, b.Status, b.EngagementID = nullStr(email), nullStr(country), nullStr(status), nullStr(eng)
 	b.EngagementType, b.CustomerName, b.SuggestionSource, b.ChosenBy = nullStr(engType), nullStr(cust), nullStr(src), nullStr(by)
 	b.BudgetYear, b.BudgetLineID, b.SuggestedLineID = nullInt(year), nullInt(line), nullInt(sug)
@@ -493,32 +533,79 @@ func nullInt(n sql.NullInt64) *int {
 }
 
 func (r *budgetRepo) Trip(ctx context.Context, jobNumber string) (domain.BudgetTrip, error) {
-	b, err := scanBudgetTrip(r.travel.QueryRowContext(ctx, `SELECT `+budgetTripCols+budgetTripFrom+` WHERE t.job_number = ?`, jobNumber))
+	b, err := scanBudgetTrip(r.travel.QueryRowContext(ctx, `SELECT `+budgetTripCols()+budgetTripFrom+` WHERE t.job_number = ?`, jobNumber))
 	if errors.Is(err, sql.ErrNoRows) {
 		return b, ErrBudgetNotFound
 	}
 	if err != nil {
 		return b, fmt.Errorf("budget.Trip: %w", err)
 	}
-	return b, nil
+	return b, r.fillAgentEmails(ctx, &b)
 }
 
+// fillAgentEmails sets AgentEmails: the active employees of the trip's agency.
+func (r *budgetRepo) fillAgentEmails(ctx context.Context, b *domain.BudgetTrip) error {
+	b.AgentEmails = []string{}
+	rows, err := r.travel.QueryContext(ctx, `SELECT tae.wso2_email FROM travel AS t
+		JOIN travel_agent_employee AS tae ON tae.travel_agent_id = t.travel_agent_id AND tae.status = 'Active'
+		WHERE t.job_number = ? ORDER BY tae.wso2_email`, b.JobNumber)
+	if err != nil {
+		return fmt.Errorf("budget.Trip agents: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var e string
+		if err := rows.Scan(&e); err != nil {
+			return fmt.Errorf("budget.Trip agents scan: %w", err)
+		}
+		b.AgentEmails = append(b.AgentEmails, e)
+	}
+	return rows.Err()
+}
+
+// budgetPendingFor is the approval status of a trip put on line ?: Pending
+// when the line requires approval and has an owner, else NULL.
+const budgetPendingFor = `(SELECT IF(l.approval_required = 1 AND EXISTS(SELECT 1 FROM budget_line_holder AS h WHERE h.line_id = l.id),
+	'Pending', NULL) FROM budget_line AS l WHERE l.id = ?)`
+
 // SetTripLine keeps the suggestion fields and rate_date of an existing row;
-// a new row takes rate_date = DATE(travel.start_date).
+// a new row takes rate_date = DATE(travel.start_date). A different line starts
+// a new approval (Pending, or none when the line needs none); the same line
+// keeps the approval it has.
 func (r *budgetRepo) SetTripLine(ctx context.Context, jobNumber string, year, lineID *int, actor string) error {
 	return WithTx(ctx, r.travel, func(tx *sql.Tx) error {
 		return budgetUpsert(ctx, tx, "travel_budget", "job_number", jobNumber, actor,
 			func() error {
-				_, err := tx.ExecContext(ctx, `INSERT INTO travel_budget (job_number, budget_year, budget_line_id, chosen_by,
-						rate_date, updated_by, updated_at)
-					SELECT t.job_number, ?, ?, ?, DATE(t.start_date), ?, NOW() FROM travel AS t WHERE t.job_number = ?`,
-					intPtr(year), intPtr(lineID), domain.BudgetChosenUser, nullableActor(actor), jobNumber)
+				approval, args := `NULL`, []any{}
+				if HasBudgetApproval() {
+					approval, args = budgetPendingFor, []any{intPtr(lineID)}
+				}
+				cols := `job_number, budget_year, budget_line_id, chosen_by, rate_date, updated_by, updated_at`
+				sel := `t.job_number, ?, ?, ?, DATE(t.start_date), ?, NOW()`
+				if HasBudgetApproval() {
+					cols += `, approval_status`
+					sel += `, ` + approval
+				}
+				args = append([]any{intPtr(year), intPtr(lineID), domain.BudgetChosenUser, nullableActor(actor)}, args...)
+				_, err := tx.ExecContext(ctx, `INSERT INTO travel_budget (`+cols+`) SELECT `+sel+` FROM travel AS t WHERE t.job_number = ?`,
+					append(args, jobNumber)...)
 				return wrapBudget("budget.SetTripLine", err)
 			},
 			func() error {
+				set, args := ``, []any{}
+				if HasBudgetApproval() {
+					var old sql.NullInt64
+					if err := tx.QueryRowContext(ctx, `SELECT budget_line_id FROM travel_budget WHERE job_number = ?`, jobNumber).Scan(&old); err != nil {
+						return fmt.Errorf("budget.SetTripLine read: %w", err)
+					}
+					if nullInt(old) == nil && lineID != nil || nullInt(old) != nil && (lineID == nil || *nullInt(old) != *lineID) {
+						set = `, approval_status = ` + budgetPendingFor + `, approval_reason = NULL, approval_decided_by = NULL, approval_decided_at = NULL`
+						args = []any{intPtr(lineID)}
+					}
+				}
+				args = append([]any{intPtr(year), intPtr(lineID), domain.BudgetChosenUser, nullableActor(actor)}, append(args, jobNumber)...)
 				_, err := tx.ExecContext(ctx, `UPDATE travel_budget SET budget_year = ?, budget_line_id = ?, chosen_by = ?,
-						updated_by = ?, updated_at = NOW() WHERE job_number = ?`,
-					intPtr(year), intPtr(lineID), domain.BudgetChosenUser, nullableActor(actor), jobNumber)
+						updated_by = ?, updated_at = NOW()`+set+` WHERE job_number = ?`, args...)
 				return wrapBudget("budget.SetTripLine", err)
 			})
 	})
@@ -533,15 +620,33 @@ func intPtr(p *int) any {
 
 // NeedsLine lists the trips of year, not Cancelled, with no budget row or no
 // line, by start date.
-func (r *budgetRepo) NeedsLine(ctx context.Context, year, limit, offset int) ([]domain.BudgetTrip, int, error) {
+func (r *budgetRepo) NeedsLine(ctx context.Context, year, limit, offset int, f domain.BudgetNeedsLineFilter) ([]domain.BudgetTrip, int, error) {
 	where := ` JOIN budget_year AS y ON y.budget_year = ? AND DATE(t.start_date) BETWEEN y.start_date AND y.end_date
 		WHERE COALESCE(t.status, '') != 'Cancelled' AND (tb.job_number IS NULL OR tb.budget_line_id IS NULL)`
+	args := []any{year}
+	if f.AllocationType != "" {
+		where += ` AND t.engagement_type = ?`
+		args = append(args, f.AllocationType)
+	}
+	if f.EngagementID != "" {
+		where += ` AND t.engagement_id = ?`
+		args = append(args, f.EngagementID)
+	}
+	if f.Month != "" {
+		where += ` AND DATE_FORMAT(t.start_date, '%Y-%m') = ?`
+		args = append(args, f.Month)
+	}
+	if f.Search != "" {
+		like := LikeContains(f.Search)
+		where += ` AND (t.job_number LIKE ? OR t.traveller_email LIKE ? OR t.customer_name LIKE ?)`
+		args = append(args, like, like, like)
+	}
 	var total int
-	if err := r.travel.QueryRowContext(ctx, `SELECT COUNT(*)`+budgetTripFrom+where, year).Scan(&total); err != nil {
+	if err := r.travel.QueryRowContext(ctx, `SELECT COUNT(*)`+budgetTripFrom+where, args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("budget.NeedsLine count: %w", err)
 	}
-	rows, err := r.travel.QueryContext(ctx, `SELECT `+budgetTripCols+budgetTripFrom+where+
-		` ORDER BY t.start_date, t.job_number LIMIT ? OFFSET ?`, year, limit, offset)
+	rows, err := r.travel.QueryContext(ctx, `SELECT `+budgetTripCols()+budgetTripFrom+where+
+		` ORDER BY t.start_date, t.job_number LIMIT ? OFFSET ?`, append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("budget.NeedsLine: %w", err)
 	}
@@ -555,6 +660,126 @@ func (r *budgetRepo) NeedsLine(ctx context.Context, year, limit, offset int) ([]
 		out = append(out, b)
 	}
 	return out, total, rows.Err()
+}
+
+// Approvals lists the trips that have an approval status, not Cancelled. Pending
+// ones come oldest start first. Decided ones (Approved, Rejected) of the last
+// 90 days come most recent first.
+func (r *budgetRepo) Approvals(ctx context.Context, f domain.BudgetApprovalFilter) ([]domain.BudgetTrip, int, error) {
+	if !HasBudgetApproval() {
+		return nil, 0, ErrBudgetNoApproval
+	}
+	where := ` WHERE COALESCE(t.status, '') != 'Cancelled'`
+	var args []any
+	order := ` ORDER BY t.start_date, t.job_number`
+	if f.Decided {
+		where += ` AND tb.approval_status IN (?, ?) AND tb.approval_decided_at >= DATE_SUB(NOW(), INTERVAL ? DAY)`
+		args = append(args, domain.BudgetApprovalApproved, domain.BudgetApprovalRejected, domain.BudgetApprovalDecidedDays)
+		order = ` ORDER BY tb.approval_decided_at DESC, t.job_number`
+	} else {
+		where += ` AND tb.approval_status = ?`
+		args = append(args, domain.BudgetApprovalPending)
+	}
+	if f.LineIDs != nil {
+		if len(f.LineIDs) == 0 {
+			return []domain.BudgetTrip{}, 0, nil
+		}
+		where += ` AND tb.budget_line_id IN (` + Placeholders(len(f.LineIDs)) + `)`
+		args = append(args, Args(f.LineIDs)...)
+	}
+	var total int
+	if err := r.travel.QueryRowContext(ctx, `SELECT COUNT(*)`+budgetTripFrom+where, args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("budget.Approvals count: %w", err)
+	}
+	rows, err := r.travel.QueryContext(ctx, `SELECT `+budgetTripCols()+budgetTripFrom+where+order+` LIMIT ? OFFSET ?`,
+		append(args, f.Limit, f.Offset)...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("budget.Approvals: %w", err)
+	}
+	defer rows.Close()
+	out := []domain.BudgetTrip{}
+	for rows.Next() {
+		b, err := scanBudgetTrip(rows)
+		if err != nil {
+			return nil, 0, fmt.Errorf("budget.Approvals scan: %w", err)
+		}
+		out = append(out, b)
+	}
+	return out, total, rows.Err()
+}
+
+func (r *budgetRepo) DecideApproval(ctx context.Context, jobNumber string, lineID int, in domain.BudgetApprovalRequest) (bool, error) {
+	if !HasBudgetApproval() {
+		return false, ErrBudgetNoApproval
+	}
+	done := false
+	err := WithTx(ctx, r.travel, func(tx *sql.Tx) error {
+		t, err := audit.Track(ctx, tx, "travel_budget", "job_number", `job_number = ?`, jobNumber)
+		if err != nil {
+			return err
+		}
+		// The status check in the WHERE makes a decision happen once.
+		res, err := tx.ExecContext(ctx, `UPDATE travel_budget SET approval_status = ?, approval_reason = ?,
+				approval_decided_by = ?, approval_decided_at = NOW(), updated_by = ?, updated_at = NOW()
+			WHERE job_number = ? AND approval_status = ? AND budget_line_id = ?`,
+			in.Decision, budgetNullable(in.Reason), nullableActor(in.DecidedBy), nullableActor(in.DecidedBy),
+			jobNumber, domain.BudgetApprovalPending, lineID)
+		if err != nil {
+			return fmt.Errorf("budget.DecideApproval: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return nil
+		}
+		done = true
+		return t.Record(ctx, tx, budgetAudit(audit.Update, "travel_budget", in.DecidedBy))
+	})
+	return done, err
+}
+
+// BudgetStatesWhere is a condition on the travel table aliased t that keeps the
+// trips in any of the budget states, "" when none is valid. Without the budget
+// tables nothing has a line, and without the approval columns nothing needs
+// approval.
+func BudgetStatesWhere(states []string) string {
+	has := func(cond string) string {
+		return `EXISTS (SELECT 1 FROM travel_budget AS b WHERE b.job_number = t.job_number AND ` + cond + `)`
+	}
+	approval := func(status string) string {
+		if !HasBudgetApproval() {
+			return `1 = 0`
+		}
+		return has(`b.budget_line_id IS NOT NULL AND b.approval_status = '` + status + `'`)
+	}
+	var conds []string
+	for _, st := range states {
+		switch st {
+		case domain.BudgetStateNotSet:
+			if HasBudgetTables() {
+				conds = append(conds, `NOT `+has(`b.budget_line_id IS NOT NULL`))
+			} else {
+				conds = append(conds, `1 = 1`)
+			}
+		case domain.BudgetStatePending:
+			conds = append(conds, approval(domain.BudgetApprovalPending))
+		case domain.BudgetStateApproved:
+			conds = append(conds, approval(domain.BudgetApprovalApproved))
+		case domain.BudgetStateRejected:
+			conds = append(conds, approval(domain.BudgetApprovalRejected))
+		case domain.BudgetStateNoApproval:
+			switch {
+			case !HasBudgetTables():
+				conds = append(conds, `1 = 0`)
+			case HasBudgetApproval():
+				conds = append(conds, has(`b.budget_line_id IS NOT NULL AND b.approval_status IS NULL`))
+			default:
+				conds = append(conds, has(`b.budget_line_id IS NOT NULL`))
+			}
+		}
+	}
+	if len(conds) == 0 {
+		return ""
+	}
+	return `(` + strings.Join(conds, ` OR `) + `)`
 }
 
 type budgetCostKey struct{ job, source, currency string }

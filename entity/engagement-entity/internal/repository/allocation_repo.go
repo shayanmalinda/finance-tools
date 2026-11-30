@@ -21,6 +21,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -454,6 +455,19 @@ func (r *allocationRepo) Search(ctx context.Context, req domain.AllocationSearch
 		return out, 0, nil
 	}
 	where, args := allocationSearchWhere(req)
+	if cond := BudgetStatesWhere(req.BudgetStates); cond != "" {
+		// The allocations whose trip is in one of the budget states. travelapp is
+		// another database, so the ids come first and the list is cut to them.
+		ids, err := r.budgetAllocationIDs(ctx, cond)
+		if err != nil {
+			return nil, 0, err
+		}
+		if len(ids) == 0 {
+			return out, 0, nil
+		}
+		where += ` AND a.id IN (` + Placeholders(len(ids)) + `)`
+		args = append(args, Args(ids)...)
+	}
 
 	var total int
 	if err := r.alloc.QueryRowContext(ctx, `SELECT COUNT(*)`+allocationSearchFrom+where, args...).Scan(&total); err != nil {
@@ -500,22 +514,53 @@ func (r *allocationRepo) Search(ctx context.Context, req domain.AllocationSearch
 	return out, total, nil
 }
 
+// budgetAllocationIDsMax bounds the ids a Budget filter hands to the allocation query.
+const budgetAllocationIDsMax = 5000
+
+// budgetAllocationIDs are the allocation ids of the trips that match cond (a BudgetStatesWhere).
+func (r *allocationRepo) budgetAllocationIDs(ctx context.Context, cond string) ([]string, error) {
+	rows, err := r.travel.QueryContext(ctx, `SELECT DISTINCT t.allocation_id FROM travel AS t
+		WHERE t.allocation_id IS NOT NULL AND `+cond+` LIMIT `+strconv.Itoa(budgetAllocationIDsMax))
+	if err != nil {
+		return nil, fmt.Errorf("allocation.Search budget: %w", err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, fmt.Errorf("allocation.Search budget scan: %w", err)
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // travelRowsOf reads the travelapp.travel rows created for the allocations.
 func (r *allocationRepo) travelRowsOf(ctx context.Context, allocationIDs []string) (map[string][]domain.AllocationTravelRef, error) {
 	out := map[string][]domain.AllocationTravelRef{}
 	if len(allocationIDs) == 0 {
 		return out, nil
 	}
-	rows, err := r.travel.QueryContext(ctx, `SELECT job_number, allocation_id, traveller_email, status
-		FROM travel WHERE allocation_id IN (`+Placeholders(len(allocationIDs))+`) ORDER BY job_number`,
-		Args(allocationIDs)...)
+	q := `SELECT job_number, allocation_id, traveller_email, status
+		FROM travel WHERE allocation_id IN (` + Placeholders(len(allocationIDs)) + `) ORDER BY job_number`
+	if HasBudgetApproval() {
+		q = `SELECT t.job_number, t.allocation_id, t.traveller_email, t.status, b.approval_status
+		FROM travel AS t LEFT JOIN travel_budget AS b ON b.job_number = t.job_number
+		WHERE t.allocation_id IN (` + Placeholders(len(allocationIDs)) + `) ORDER BY t.job_number`
+	}
+	rows, err := r.travel.QueryContext(ctx, q, Args(allocationIDs)...)
 	if err != nil {
 		return nil, fmt.Errorf("allocation.travelRows: %w", err)
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var t domain.AllocationTravelRef
-		if err := rows.Scan(&t.JobNumber, &t.AllocationID, &t.TravellerEmail, &t.Status); err != nil {
+		dest := []any{&t.JobNumber, &t.AllocationID, &t.TravellerEmail, &t.Status}
+		if HasBudgetApproval() {
+			dest = append(dest, &t.ApprovalStatus)
+		}
+		if err := rows.Scan(dest...); err != nil {
 			return nil, fmt.Errorf("allocation.travelRows scan: %w", err)
 		}
 		out[t.AllocationID] = append(out[t.AllocationID], t)

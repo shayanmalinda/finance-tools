@@ -46,6 +46,8 @@ type budgetFake struct {
 	failLines   error
 	failRules   error
 	setTrip     []*int
+	decisions   []engagemententity.BudgetApprovalDecision
+	needsFilter engagemententity.NeedsLineFilter
 }
 
 func (f *budgetFake) BudgetYears(context.Context) ([]engagemententity.BudgetYear, error) {
@@ -139,12 +141,65 @@ func (f *budgetFake) BudgetTrip(_ context.Context, job string) (engagemententity
 func (f *budgetFake) SetBudgetTrip(_ context.Context, job string, id *int, _ string) (engagemententity.BudgetTrip, error) {
 	f.setTrip = append(f.setTrip, id)
 	t := f.trips[job]
+	changed := (t.BudgetLineID == nil) != (id == nil) || t.BudgetLineID != nil && id != nil && *t.BudgetLineID != *id
+	if changed {
+		// The entity starts a new approval when the line changes.
+		t.ApprovalStatus, t.ApprovalReason, t.ApprovalDecidedBy = nil, nil, nil
+		for _, l := range f.lines {
+			if id != nil && l.ID == *id && l.ApprovalRequired && len(l.HolderEmails) > 0 {
+				pending := "Pending"
+				t.ApprovalStatus = &pending
+			}
+		}
+	}
 	t.JobNumber, t.BudgetLineID, t.HasRow = job, id, true
 	by := "USER"
 	t.ChosenBy = &by
 	if f.trips == nil {
 		f.trips = map[string]engagemententity.BudgetTrip{}
 	}
+	f.trips[job] = t
+	return t, nil
+}
+
+func (f *budgetFake) BudgetNeedsLineFiltered(_ context.Context, _, _, _ int, nf engagemententity.NeedsLineFilter) (engagemententity.BudgetNeedsLinePage, error) {
+	f.needsFilter = nf
+	return f.needs, nil
+}
+
+func (f *budgetFake) BudgetApprovals(_ context.Context, decided bool, lineIDs []int, _, _ int) (engagemententity.BudgetNeedsLinePage, error) {
+	page := engagemententity.BudgetNeedsLinePage{Items: []engagemententity.BudgetTrip{}}
+	for _, t := range f.trips {
+		st := ""
+		if t.ApprovalStatus != nil {
+			st = *t.ApprovalStatus
+		}
+		if (decided && (st == "Approved" || st == "Rejected") || !decided && st == "Pending") && t.BudgetLineID != nil {
+			for _, id := range lineIDs {
+				if id == *t.BudgetLineID {
+					page.Items = append(page.Items, t)
+				}
+			}
+			if lineIDs == nil {
+				page.Items = append(page.Items, t)
+			}
+		}
+	}
+	page.Total = len(page.Items)
+	return page, nil
+}
+
+// DecideBudgetApproval answers 409 unless the trip is Pending on the line, as the entity does.
+func (f *budgetFake) DecideBudgetApproval(_ context.Context, job string, in engagemententity.BudgetApprovalDecision) (engagemententity.BudgetTrip, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	t := f.trips[job]
+	if t.ApprovalStatus == nil || *t.ApprovalStatus != "Pending" || t.BudgetLineID == nil || *t.BudgetLineID != in.BudgetLineID {
+		return t, &apierror.UpstreamError{Service: "e", StatusCode: 409, Msg: "not pending"}
+	}
+	f.decisions = append(f.decisions, in)
+	st, by := in.Decision, in.DecidedBy
+	t.ApprovalStatus, t.ApprovalDecidedBy, t.ApprovalReason = &st, &by, in.Reason
 	f.trips[job] = t
 	return t, nil
 }
@@ -223,6 +278,7 @@ func newBudgetSvc(f *budgetFake, rates *budgetRates, snd *allocFakeSender, ttl t
 	}
 	return NewBudgetService(f, nil, snd, NewRateCache(conv, func() time.Time { return budgetNow }),
 		BudgetOptions{LineRecipients: []string{"owner@example.com"}, AppBaseURL: "https://one.example", CacheTTL: ttl,
+			TravelGroup: "travel@example.com", AllocationsGroup: "allocations@example.com",
 			Now: func() time.Time { return budgetNow }})
 }
 

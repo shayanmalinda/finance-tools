@@ -75,4 +75,7 @@ type UserInfoResponse struct {
 	// AccessRequestEmail is where to ask for access (ACCESS_REQUEST_EMAIL);
 	// omitted when not configured.
 	AccessRequestEmail string `json:"accessRequestEmail,omitempty"`
+	// BudgetOwner: the caller is an owner of an Active travel budget line. Only
+	// sent (true) while BUDGETS_ENABLED, so owners find their approvals.
+	BudgetOwner bool `json:"budgetOwner,omitempty"`
 }

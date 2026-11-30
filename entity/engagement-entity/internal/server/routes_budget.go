@@ -46,5 +46,7 @@ func registerBudgetRoutes(mux *http.ServeMux, d Deps) {
 	mux.HandleFunc("GET /budgets/trips/{jobNumber}", h.Trip)
 	mux.HandleFunc("PUT /budgets/trips/{jobNumber}", h.SetTripLine)
 	mux.HandleFunc("GET /budgets/needs-line", h.NeedsLine)
+	mux.HandleFunc("GET /budgets/approvals", h.Approvals)
+	mux.HandleFunc("POST /budgets/trips/{jobNumber}/approval", h.DecideApproval)
 	mux.HandleFunc("GET /budgets/ledger", h.Ledger)
 }

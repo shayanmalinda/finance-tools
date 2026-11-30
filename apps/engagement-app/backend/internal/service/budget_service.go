@@ -47,6 +47,10 @@ type BudgetOptions struct {
 	// LineRecipients get the "needs a budget line" email.
 	LineRecipients []string
 	AppBaseURL     string
+	// TravelGroup and AllocationsGroup are the Travel Team and allocations team
+	// addresses copied on a budget decision (the allocation email's groups).
+	TravelGroup      string
+	AllocationsGroup string
 	// CacheTTL is how long the summary and reference data are kept; 0 keeps nothing.
 	CacheTTL time.Duration
 	Now      func() time.Time
@@ -62,8 +66,10 @@ type BudgetScreen interface {
 	RetireLine(ctx context.Context, p domain.Perms, id int) error
 	AllocationTypeRules(ctx context.Context) ([]domain.BudgetAllocationTypeRule, error)
 	SaveAllocationTypeRule(ctx context.Context, p domain.Perms, allocationTypeID int, in domain.BudgetRuleInput) (domain.BudgetAllocationTypeRule, error)
-	NeedsLine(ctx context.Context, p domain.Perms, year, limit, offset int) (domain.Page[domain.NeedsLineItem], error)
+	NeedsLine(ctx context.Context, p domain.Perms, year, limit, offset int, f engagemententity.NeedsLineFilter) (domain.Page[domain.NeedsLineItem], error)
 	SetTripLine(ctx context.Context, p domain.Perms, jobNumber string, lineID *int) (domain.TripBudgetView, error)
+	Approvals(ctx context.Context, p domain.Perms, decided bool, limit, offset int) (domain.BudgetApprovalPage, error)
+	DecideApproval(ctx context.Context, p domain.Perms, jobNumber string, in domain.BudgetApprovalDecide) (domain.TripBudgetView, error)
 }
 
 // BudgetHooks is what the allocation, engagement and travel services call
@@ -78,6 +84,9 @@ type BudgetHooks interface {
 	TripCreated(ctx context.Context, p domain.Perms, plan *TripPlan, jobNumber string) *domain.TripBudgetView
 	// TripView is the budget of an existing trip for the caller, nil when none.
 	TripView(ctx context.Context, p domain.Perms, jobNumber string) *domain.TripBudgetView
+	// ApprovalHold is Pending or Rejected while the trip's budget approval stops
+	// a travel agent from acting on it, else "".
+	ApprovalHold(ctx context.Context, jobNumber string) string
 	// EngagementLine is the line set on an engagement, nil when none.
 	EngagementLine(ctx context.Context, engagementID string) *domain.EngagementBudgetLine
 	// CheckEngagementLine rejects a code that is not a line ("" is fine).
@@ -270,10 +279,10 @@ func (s *BudgetService) pickYear(ctx context.Context, year int) (engagemententit
 	return engagemententity.BudgetYear{}, &apierror.NotFoundError{Msg: "That budget year was not found."}
 }
 
-func (s *BudgetService) domainLine(l engagemententity.BudgetLine) domain.BudgetLine {
+func (s *BudgetService) domainLine(ctx context.Context, l engagemententity.BudgetLine) domain.BudgetLine {
 	return domain.BudgetLine{ID: l.ID, Year: l.Year, Code: l.Code, FunctionName: l.FunctionName, SubFunction: l.SubFunction,
 		Name: budgetLineName(l), HolderEmails: budgetEmails(l.HolderEmails), AmountUSD: l.AmountUSD,
-		Status: l.Status, SortOrder: l.SortOrder, UpdatedBy: l.UpdatedBy, UpdatedAt: l.UpdatedAt}
+		ApprovalRequired: requiresApproval(ctx, l), Status: l.Status, SortOrder: l.SortOrder, UpdatedBy: l.UpdatedBy, UpdatedAt: l.UpdatedAt}
 }
 
 // budgetEmails is never nil, so JSON carries [] and not null.
@@ -310,7 +319,7 @@ func (s *BudgetService) Lines(ctx context.Context, p domain.Perms, year int, inc
 		if l.Status != domain.BudgetLineActive && !includeRetired {
 			continue
 		}
-		d := s.domainLine(l)
+		d := s.domainLine(ctx, l)
 		if !full {
 			// The picker only needs names: no amounts or holders (holderEmails stays empty).
 			d = domain.BudgetLine{ID: d.ID, Year: d.Year, Code: d.Code, FunctionName: d.FunctionName,
@@ -402,14 +411,21 @@ func (s *BudgetService) CreateLine(ctx context.Context, p domain.Perms, in domai
 	if err != nil {
 		return domain.BudgetLine{}, err
 	}
+	owners, required := 0, in.ApprovalRequired != nil && *in.ApprovalRequired
+	if holders != nil {
+		owners = len(*holders)
+	}
+	if err := checkApprovalOwners(required, owners, false); err != nil {
+		return domain.BudgetLine{}, err
+	}
 	l, err := s.entity.CreateBudgetLine(ctx, engagemententity.BudgetLineCreate{Year: in.Year, Code: in.Code,
-		FunctionName: in.FunctionName, SubFunction: in.SubFunction, HolderEmails: holders,
+		FunctionName: in.FunctionName, SubFunction: in.SubFunction, HolderEmails: holders, ApprovalRequired: in.ApprovalRequired,
 		AmountUSD: in.AmountUSD, SortOrder: in.SortOrder, CreatedBy: p.Email})
 	if err != nil {
 		return domain.BudgetLine{}, err
 	}
 	s.dropCache()
-	return s.domainLine(l), nil
+	return s.domainLine(ctx, l), nil
 }
 
 func (s *BudgetService) UpdateLine(ctx context.Context, p domain.Perms, id int, in domain.BudgetLineInput) (domain.BudgetLine, error) {
@@ -424,14 +440,35 @@ func (s *BudgetService) UpdateLine(ctx context.Context, p domain.Perms, id int, 
 	if err != nil {
 		return domain.BudgetLine{}, err
 	}
+	// The line as it will be: the owners and switch sent, else the ones it has.
+	lines, err := s.allLines(ctx)
+	if err != nil {
+		return domain.BudgetLine{}, err
+	}
+	cur := engagemententity.BudgetLine{}
+	for _, l := range lines {
+		if l.ID == id {
+			cur = l
+		}
+	}
+	owners, required := len(cur.HolderEmails), requiresApproval(ctx, cur)
+	if holders != nil {
+		owners = len(*holders)
+	}
+	if in.ApprovalRequired != nil {
+		required = *in.ApprovalRequired
+	}
+	if err := checkApprovalOwners(required, owners, in.ApprovalRequired == nil && holders != nil); err != nil {
+		return domain.BudgetLine{}, err
+	}
 	l, err := s.entity.UpdateBudgetLine(ctx, id, engagemententity.BudgetLineUpdate{FunctionName: in.FunctionName,
-		SubFunction: in.SubFunction, HolderEmails: holders, AmountUSD: in.AmountUSD,
+		SubFunction: in.SubFunction, HolderEmails: holders, ApprovalRequired: in.ApprovalRequired, AmountUSD: in.AmountUSD,
 		SortOrder: in.SortOrder, Status: in.Status, UpdatedBy: p.Email})
 	if err != nil {
 		return domain.BudgetLine{}, err
 	}
 	s.dropCache()
-	return s.domainLine(l), nil
+	return s.domainLine(ctx, l), nil
 }
 
 // RetireLine retires a line: trips already on it keep it.
@@ -681,14 +718,19 @@ type budgetAcc struct {
 
 // Summary is the year's lines with spent, committed and left.
 func (s *BudgetService) Summary(ctx context.Context, p domain.Perms, year int) (domain.BudgetSummary, error) {
-	if !budgetView(p) {
-		return domain.BudgetSummary{}, engagementForbidden()
-	}
+	// Owners without the view privileges see their own lines only.
 	v, err := s.yearSummary(ctx, year)
 	if err != nil {
 		return domain.BudgetSummary{}, err
 	}
-	return *v, nil
+	if budgetView(p) {
+		return *v, nil
+	}
+	own, ok := ownedSummary(v, p.Email)
+	if !ok {
+		return domain.BudgetSummary{}, engagementForbidden()
+	}
+	return own, nil
 }
 
 // yearSummary is the cached summary of a year (0 is the default year). The
@@ -832,7 +874,7 @@ func (s *BudgetService) buildSummary(ctx context.Context, y engagemententity.Bud
 		}
 		spent, committed := dashboardRound(a.spent), dashboardRound(a.committed)
 		out.Lines = append(out.Lines, domain.BudgetSummaryLine{LineID: l.ID, Code: l.Code, FunctionName: l.FunctionName,
-			Name: l.SubFunction, HolderEmails: budgetEmails(l.HolderEmails), Status: l.Status, BudgetUSD: l.AmountUSD, SpentUSD: spent,
+			Name: l.SubFunction, HolderEmails: budgetEmails(l.HolderEmails), ApprovalRequired: requiresApproval(ctx, l), Status: l.Status, BudgetUSD: l.AmountUSD, SpentUSD: spent,
 			CommittedUSD: committed, LeftUSD: dashboardRound(l.AmountUSD - spent - committed),
 			UsedPercent: budgetPercent(spent, committed, l.AmountUSD), Trips: a.trips, OpenTripsWithoutCost: a.open})
 		totalBudget += l.AmountUSD
@@ -1018,7 +1060,7 @@ func (s *BudgetService) viewOf(ctx context.Context, p domain.Perms, tb engagemen
 	}
 	return &domain.TripBudgetView{JobNumber: tb.JobNumber, Year: year, Line: ref(tb.BudgetLineID), Suggested: ref(tb.SuggestedLineID),
 		Source: source, ChosenBy: tb.ChosenBy, NeedsLine: tb.BudgetLineID == nil && allocStr(tb.Status) != domain.TravelStatusCancelled,
-		CanEdit: budgetSetLine(p)}
+		CanEdit: budgetSetLine(p) || s.mayChooseAfterRejection(ctx, p, tb), Approval: approvalView(tb)}
 }
 
 // TripView is the budget of a trip for people who may see or set budget lines.
@@ -1036,9 +1078,15 @@ func (s *BudgetService) TripView(ctx context.Context, p domain.Perms, jobNumber 
 	return s.viewOf(ctx, p, tb)
 }
 
-// SetTripLine sets (or clears) the line of a trip.
+// SetTripLine sets (or clears) the line of a trip. The Travel Team may at any
+// time, the allocator once the trip is Rejected. A different line that requires
+// approval starts a new approval and asks its owners.
 func (s *BudgetService) SetTripLine(ctx context.Context, p domain.Perms, jobNumber string, lineID *int) (domain.TripBudgetView, error) {
-	if !budgetSetLine(p) {
+	before, err := s.entity.BudgetTrip(ctx, jobNumber)
+	if err != nil {
+		return domain.TripBudgetView{}, err
+	}
+	if !budgetSetLine(p) && !s.mayChooseAfterRejection(ctx, p, before) {
 		return domain.TripBudgetView{}, engagementForbidden()
 	}
 	tb, err := s.entity.SetBudgetTrip(ctx, jobNumber, lineID, p.Email)
@@ -1046,14 +1094,59 @@ func (s *BudgetService) SetTripLine(ctx context.Context, p domain.Perms, jobNumb
 		return domain.TripBudgetView{}, err
 	}
 	s.dropCache()
+	if allocStr(tb.ApprovalStatus) == domain.BudgetApprovalPending && tb.BudgetLineID != nil &&
+		(before.BudgetLineID == nil || *before.BudgetLineID != *tb.BudgetLineID) {
+		// A line assigned to a trip that had none, or chosen after a rejection,
+		// gets its own variant of the email.
+		var change *lineChange
+		switch {
+		case allocStr(before.ApprovalStatus) == domain.BudgetApprovalRejected:
+			change = &lineChange{email: p.Email, afterRejection: true, reason: allocStr(before.ApprovalReason), previous: before.BudgetLineID}
+		case before.BudgetLineID == nil:
+			change = &lineChange{email: p.Email}
+		}
+		s.askOwners(ctx, tb, change)
+	}
 	if v := s.viewOf(ctx, p, tb); v != nil {
 		return *v, nil
 	}
-	return domain.TripBudgetView{JobNumber: tb.JobNumber, Source: domain.BudgetSourceNone, CanEdit: true}, nil
+	return domain.TripBudgetView{JobNumber: tb.JobNumber, Source: domain.BudgetSourceNone, CanEdit: true, Approval: approvalView(tb)}, nil
+}
+
+// lineChange is who put a trip on a new line after the allocation: the first
+// line (previous nil) or another one after a rejection (reason and previous line).
+type lineChange struct {
+	email          string
+	afterRejection bool
+	reason         string
+	previous       *int
+}
+
+// askOwners sends "Budget Approval Needed" for a trip that just became Pending.
+func (s *BudgetService) askOwners(ctx context.Context, tb engagemententity.BudgetTrip, change *lineChange) {
+	lines, err := s.allLines(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "budget approval email not sent: lines not read", "job", tb.JobNumber, "err", err)
+		return
+	}
+	for _, l := range lines {
+		if l.ID == *tb.BudgetLineID {
+			t := s.approvalTrip(tb, l, "", "")
+			if change != nil {
+				t.AssignedByEmail, t.AfterRejection, t.RejectionReason = change.email, change.afterRejection, change.reason
+				for _, pl := range lines {
+					if change.previous != nil && pl.ID == *change.previous {
+						t.PreviousLine = budgetLineName(pl)
+					}
+				}
+			}
+			s.sendApproval(ctx, email.BudgetApprovalNeeded, t, l.ID, l.Year)
+		}
+	}
 }
 
 // NeedsLine lists the trips of a year that have no line.
-func (s *BudgetService) NeedsLine(ctx context.Context, p domain.Perms, year, limit, offset int) (domain.Page[domain.NeedsLineItem], error) {
+func (s *BudgetService) NeedsLine(ctx context.Context, p domain.Perms, year, limit, offset int, f engagemententity.NeedsLineFilter) (domain.Page[domain.NeedsLineItem], error) {
 	none := domain.Page[domain.NeedsLineItem]{Items: []domain.NeedsLineItem{}}
 	if !budgetView(p) {
 		return none, engagementForbidden()
@@ -1062,7 +1155,7 @@ func (s *BudgetService) NeedsLine(ctx context.Context, p domain.Perms, year, lim
 	if err != nil {
 		return none, err
 	}
-	page, err := s.entity.BudgetNeedsLine(ctx, y.Year, limit, offset)
+	page, err := s.entity.BudgetNeedsLineFiltered(ctx, y.Year, limit, offset, f)
 	if err != nil {
 		return none, err
 	}
@@ -1117,7 +1210,10 @@ type TripPlan struct {
 	// Payload is what the entity stores with the trip.
 	Payload *engagemententity.AllocationTravelBudget
 	names   map[int]string
+	eng     engagemententity.AllocationEngagement
 	trip    email.BudgetLineTrip
+	// approval is the owners' approval of the chosen line (nil: none needed).
+	approval *engagemententity.BudgetLine
 }
 
 // PlanTrip decides the line of a trip: the allocator's choice when it is an
@@ -1126,7 +1222,7 @@ type TripPlan struct {
 // budgets.
 func (s *BudgetService) PlanTrip(ctx context.Context, in TripPlanInput) (*TripPlan, error) {
 	e := in.Engagement
-	plan := &TripPlan{Payload: &engagemententity.AllocationTravelBudget{SuggestionSource: domain.BudgetSourceNone},
+	plan := &TripPlan{eng: e, Payload: &engagemententity.AllocationTravelBudget{SuggestionSource: domain.BudgetSourceNone},
 		names: map[int]string{}, trip: email.BudgetLineTrip{TravellerEmail: in.ConsultantEmail, Country: allocStr(e.Country),
 			StartDate: in.StartDate, EndDate: in.EndDate, AllocationType: allocStr(e.AllocationTypeName),
 			Engagement: strings.TrimSpace(e.ID + " " + allocStr(e.Title))}}
@@ -1179,6 +1275,11 @@ func (s *BudgetService) PlanTrip(ctx context.Context, in TripPlanInput) (*TripPl
 		id, by := *pl.SuggestedLineID, domain.BudgetChosenBySystem
 		pl.BudgetLineID, pl.ChosenBy = &id, &by
 	}
+	for i := range lines {
+		if pl.BudgetLineID != nil && lines[i].ID == *pl.BudgetLineID && requiresApproval(ctx, lines[i]) {
+			plan.approval = &lines[i]
+		}
+	}
 	return plan, nil
 }
 
@@ -1201,7 +1302,15 @@ func (s *BudgetService) TripCreated(ctx context.Context, p domain.Perms, plan *T
 		return &domain.BudgetLineRef{LineID: *id, Name: plan.names[*id]}
 	}
 	year := plan.Year
-	return &domain.TripBudgetView{JobNumber: jobNumber, Year: &year, Line: ref(plan.Payload.BudgetLineID),
+	var approval *domain.BudgetApprovalView
+	if l := plan.approval; l != nil {
+		approval = &domain.BudgetApprovalView{Status: domain.BudgetApprovalPending}
+		t := email.BudgetApprovalTrip{BudgetLineTrip: plan.trip, Line: budgetLineName(*l), Owners: l.HolderEmails, Allocator: p.Email,
+			EngagementID: plan.eng.ID, EngagementName: allocStr(plan.eng.Title), Customer: allocStr(plan.eng.CustomerName)}
+		t.JobNumber = jobNumber
+		s.sendApproval(ctx, email.BudgetApprovalNeeded, t, l.ID, plan.Year)
+	}
+	return &domain.TripBudgetView{Approval: approval, JobNumber: jobNumber, Year: &year, Line: ref(plan.Payload.BudgetLineID),
 		Suggested: ref(plan.Payload.SuggestedLineID), Source: plan.Payload.SuggestionSource, ChosenBy: plan.Payload.ChosenBy,
 		NeedsLine: plan.Payload.BudgetLineID == nil, CanEdit: budgetSetLine(p)}
 }

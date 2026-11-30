@@ -15,7 +15,8 @@
 
 -- FY27 travel budget seed. Idempotent: the year, lines and rules are skipped when
 -- they exist, so a re-run never overwrites Finance's edits in Settings. Needs a user that reads allocation_db and
--- writes travelapp.
+-- writes travelapp. Run after travelapp_table_update_v1.2.2.sql: every line then has
+-- approval_required OFF (the default), and owners and approval are set in Settings.
 
 INSERT IGNORE INTO travelapp.budget_year (budget_year, start_date, end_date, is_active)
 VALUES (2027, '2027-01-01', '2027-12-31', 1);
@@ -32,7 +33,7 @@ INSERT IGNORE INTO travelapp.budget_line (budget_year, code, function_name, sub_
   (2027, 'SALES_CHANNEL', 'Sales', 'Channel Team', 60000.00, 90),
   (2027, 'SALES_ENG', 'Sales', 'Sales Engineering', 45000.00, 100),
   (2027, 'SALES_CENTRAL', 'Sales', 'Central Sales Team', 45000.00, 110),
-  (2027, 'RND_AGENT_API', 'Research and Development', 'Agent & API Management', 'Rania / Derric', 50000.00, 120),
+  (2027, 'RND_AGENT_API', 'Research and Development', 'Agent & API Management', 50000.00, 120),
   (2027, 'RND_INTEGRATION', 'Research and Development', 'Integration Product', 50000.00, 130),
   (2027, 'RND_IAM', 'Research and Development', 'IAM Product', 50000.00, 140),
   (2027, 'RND_DEV_PLATFORM', 'Research and Development', 'Developer Platform', 50000.00, 150),

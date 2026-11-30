@@ -43,6 +43,16 @@ const (
 	BudgetChosenSystem         = "SYSTEM"
 )
 
+// Approval statuses of a trip on a line that requires approval.
+const (
+	BudgetApprovalPending  = "Pending"
+	BudgetApprovalApproved = "Approved"
+	BudgetApprovalRejected = "Rejected"
+)
+
+// BudgetApprovalDecidedDays is how far back the Decided list of approvals reaches.
+const BudgetApprovalDecidedDays = 90
+
 // BudgetNeedsLineMax caps the page size of GET /budgets/needs-line.
 const BudgetNeedsLineMax = 200
 
@@ -72,10 +82,13 @@ type BudgetLine struct {
 	// HolderEmails are the work emails of the line's holders, sorted.
 	HolderEmails []string `json:"holderEmails"`
 	AmountUSD    float64  `json:"amountUsd"`
-	Status       string   `json:"status"`
-	SortOrder    int      `json:"sortOrder"`
-	UpdatedBy    *string  `json:"updatedBy"`
-	UpdatedAt    *string  `json:"updatedAt"`
+	// ApprovalRequired: trips on the line need approval from one of its owners
+	// (never true without an owner).
+	ApprovalRequired bool    `json:"approvalRequired"`
+	Status           string  `json:"status"`
+	SortOrder        int     `json:"sortOrder"`
+	UpdatedBy        *string `json:"updatedBy"`
+	UpdatedAt        *string `json:"updatedAt"`
 }
 
 // BudgetLinesResponse is GET /budgets/lines.
@@ -93,7 +106,9 @@ type BudgetLineCreateRequest struct {
 	HolderEmails *[]string `json:"holderEmails"`
 	AmountUSD    float64   `json:"amountUsd"`
 	SortOrder    int       `json:"sortOrder"`
-	CreatedBy    string    `json:"createdBy"`
+	// ApprovalRequired defaults to false.
+	ApprovalRequired *bool  `json:"approvalRequired"`
+	CreatedBy        string `json:"createdBy"`
 }
 
 // BudgetLineUpdateRequest is PUT /budgets/lines/{id}. Everything is sent;
@@ -106,7 +121,9 @@ type BudgetLineUpdateRequest struct {
 	AmountUSD    float64   `json:"amountUsd"`
 	SortOrder    int       `json:"sortOrder"`
 	Status       string    `json:"status"`
-	UpdatedBy    string    `json:"updatedBy"`
+	// ApprovalRequired, when sent, sets the switch; nil leaves it.
+	ApprovalRequired *bool  `json:"approvalRequired"`
+	UpdatedBy        string `json:"updatedBy"`
 }
 
 // BudgetAllocationTypeRule is the rule of one allocation type.
@@ -186,6 +203,56 @@ type BudgetTrip struct {
 	// it has no budget row.
 	RateDate string `json:"rateDate"`
 	HasRow   bool   `json:"hasRow"`
+	// AgentEmails are the active employees of the trip's assigned travel
+	// agency (GET /budgets/trips/{jobNumber} only, empty elsewhere).
+	AgentEmails []string `json:"agentEmails"`
+	// AddedBy is the allocator who created the trip.
+	AddedBy *string `json:"addedBy"`
+	// ApprovalStatus is Pending, Approved or Rejected, nil when the trip
+	// needs no approval.
+	ApprovalStatus    *string `json:"approvalStatus"`
+	ApprovalReason    *string `json:"approvalReason"`
+	ApprovalDecidedBy *string `json:"approvalDecidedBy"`
+	ApprovalDecidedAt *string `json:"approvalDecidedAt"`
+}
+
+// Budget filter states of the Travel Requests and Allocations lists.
+const (
+	BudgetStateNotSet     = "notSet"
+	BudgetStatePending    = "pending"
+	BudgetStateApproved   = "approved"
+	BudgetStateRejected   = "rejected"
+	BudgetStateNoApproval = "noApproval"
+)
+
+// BudgetNeedsLineFilter narrows GET /budgets/needs-line. Empty fields are not applied.
+type BudgetNeedsLineFilter struct {
+	// AllocationType is the trip's allocation type name (travel.engagement_type).
+	AllocationType string
+	EngagementID   string
+	// Month is the start month, YYYY-MM.
+	Month string
+	// Search is a substring of the job number, traveller email or customer.
+	Search string
+}
+
+// BudgetApprovalRequest is POST /budgets/trips/{jobNumber}/approval. The
+// decision applies only while the trip is Pending on BudgetLineID.
+type BudgetApprovalRequest struct {
+	Decision     string  `json:"decision"`
+	BudgetLineID int     `json:"budgetLineId"`
+	Reason       *string `json:"reason"`
+	DecidedBy    string  `json:"decidedBy"`
+}
+
+// BudgetApprovalFilter selects GET /budgets/approvals.
+type BudgetApprovalFilter struct {
+	// Decided lists Approved and Rejected trips of the last 90 days, else Pending.
+	Decided bool
+	// LineIDs limits the lines; nil is every line.
+	LineIDs []int
+	Limit   int
+	Offset  int
 }
 
 // BudgetTripRequest is PUT /budgets/trips/{jobNumber}.

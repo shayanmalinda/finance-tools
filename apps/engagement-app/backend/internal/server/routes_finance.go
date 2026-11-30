@@ -49,6 +49,7 @@ func registerFinanceRoutes(a *area) {
 	svc.Campaigns = a.Campaigns
 	if a.budgets != nil {
 		svc.OnCostChange = a.budgets.DropCache
+		svc.BudgetHold = a.budgets.ApprovalHold
 	}
 	a.finance = svc
 	h := handler.NewFinanceHandler(svc)

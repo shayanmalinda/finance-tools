@@ -90,7 +90,7 @@ func TestBudgetService_WithoutTablesEveryCallIs503(t *testing.T) {
 	_, e1 := s.Years(ctx)
 	_, e2 := s.Lines(ctx, 2027, false)
 	_, e3 := s.Trip(ctx, "TRV-1")
-	_, e4 := s.NeedsLine(ctx, 2027, 0, 0)
+	_, e4 := s.NeedsLine(ctx, 2027, 0, 0, domain.BudgetNeedsLineFilter{})
 	_, e5 := s.Ledger(ctx, domain.BudgetLedgerFilter{})
 	for i, e := range []error{e1, e2, e3, e4, e5} {
 		if !errors.Is(e, repository.ErrBudgetNoTables) {
@@ -220,10 +220,89 @@ func TestBudgetService_LedgerAndNeedsLineValidation(t *testing.T) {
 			t.Errorf("%+v: err = %v, want 400", f, err)
 		}
 	}
-	if _, err := s.NeedsLine(ctx, 0, 0, 0); !isBad(err) {
+	if _, err := s.NeedsLine(ctx, 0, 0, 0, domain.BudgetNeedsLineFilter{}); !isBad(err) {
 		t.Errorf("year 0: err = %v, want 400", err)
 	}
-	if _, err := s.NeedsLine(ctx, 2027, 10, -1); !isBad(err) {
+	if _, err := s.NeedsLine(ctx, 2027, 10, -1, domain.BudgetNeedsLineFilter{}); !isBad(err) {
 		t.Errorf("negative offset: err = %v, want 400", err)
+	}
+}
+
+type approvalRepo struct {
+	fakeBudgetRepo
+	decided bool
+	got     domain.BudgetApprovalRequest
+	updated *domain.BudgetLineUpdateRequest
+}
+
+func (a *approvalRepo) DecideApproval(_ context.Context, _ string, _ int, in domain.BudgetApprovalRequest) (bool, error) {
+	a.got = in
+	return a.decided, nil
+}
+
+func (a *approvalRepo) UpdateLine(_ context.Context, _ int, in domain.BudgetLineUpdateRequest) error {
+	a.updated = &in
+	return nil
+}
+
+func TestBudgetService_DecideApproval(t *testing.T) {
+	withTables(t, true)
+	ctx := context.Background()
+	reason := "  Over budget  "
+	r := &approvalRepo{decided: true}
+	s := NewBudgetService(r)
+	if _, err := s.DecideApproval(ctx, "TRV-1", domain.BudgetApprovalRequest{Decision: "rejected", BudgetLineID: 7, Reason: &reason}); err != nil {
+		t.Fatal(err)
+	}
+	if r.got.Decision != "Rejected" || *r.got.Reason != "Over budget" {
+		t.Errorf("stored = %+v", r.got)
+	}
+	for name, in := range map[string]domain.BudgetApprovalRequest{
+		"bad decision": {Decision: "Maybe", BudgetLineID: 7},
+		"no line":      {Decision: "Approved"},
+	} {
+		if _, err := s.DecideApproval(ctx, "TRV-1", in); !isBad(err) {
+			t.Errorf("%s: err = %v, want 400", name, err)
+		}
+	}
+	// A second decision (or a changed line) is a conflict.
+	r.decided = false
+	_, err := s.DecideApproval(ctx, "TRV-1", domain.BudgetApprovalRequest{Decision: "Approved", BudgetLineID: 7})
+	var ce *apierror.ConflictError
+	if !errors.As(err, &ce) {
+		t.Errorf("err = %v, want conflict", err)
+	}
+}
+
+// A line can never require approval without an owner.
+func TestBudgetService_ApprovalNeedsAnOwner(t *testing.T) {
+	withTables(t, true)
+	ctx := context.Background()
+	yes, no := true, false
+	owner, none := []string{"o@wso2.com"}, []string{}
+	cur := domain.BudgetLine{ID: 7, Year: 2027, HolderEmails: owner, ApprovalRequired: true}
+	r := &approvalRepo{fakeBudgetRepo: fakeBudgetRepo{lines: map[int]domain.BudgetLine{7: cur, 1: {ID: 1, Year: 2027}}}}
+	s := NewBudgetService(r)
+	upd := func(h *[]string, a *bool) error {
+		_, err := s.UpdateLine(ctx, 7, domain.BudgetLineUpdateRequest{FunctionName: "Sales", SubFunction: "EU", Status: "Active", HolderEmails: h, ApprovalRequired: a})
+		return err
+	}
+	if err := upd(&none, nil); !isBad(err) {
+		t.Errorf("removing the last owner while approval is on: %v, want 400", err)
+	}
+	if err := upd(&none, &yes); !isBad(err) {
+		t.Errorf("approval on without owners: %v, want 400", err)
+	}
+	if err := upd(&none, &no); err != nil {
+		t.Errorf("owners removed with approval off: %v", err)
+	}
+	if err := upd(&owner, nil); err != nil {
+		t.Errorf("owner kept: %v", err)
+	}
+	if _, err := s.CreateLine(ctx, domain.BudgetLineCreateRequest{Year: 2027, Code: "X", FunctionName: "Sales", SubFunction: "X", ApprovalRequired: &yes}); !isBad(err) {
+		t.Errorf("create with approval and no owner: %v, want 400", err)
+	}
+	if _, err := s.CreateLine(ctx, domain.BudgetLineCreateRequest{Year: 2027, Code: "X", FunctionName: "Sales", SubFunction: "X", ApprovalRequired: &yes, HolderEmails: &owner}); err != nil {
+		t.Errorf("create with approval and an owner: %v", err)
 	}
 }

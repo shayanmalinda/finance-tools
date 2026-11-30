@@ -17,6 +17,7 @@
 package handler
 
 import (
+	"context"
 	"net/http"
 
 	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/apierror"
@@ -28,6 +29,8 @@ import (
 type UserInfoHandler struct {
 	svc                service.AccessService
 	accessRequestEmail string
+	// BudgetOwner, when set (travel budgets on), says whether an email owns a budget line.
+	BudgetOwner func(ctx context.Context, email string) bool
 }
 
 // NewUserInfoHandler constructs a UserInfoHandler.
@@ -51,5 +54,8 @@ func (h *UserInfoHandler) Get(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp.AccessRequestEmail = h.accessRequestEmail
+	if h.BudgetOwner != nil {
+		resp.BudgetOwner = h.BudgetOwner(r.Context(), resp.Email)
+	}
 	writeJSON(w, resp)
 }

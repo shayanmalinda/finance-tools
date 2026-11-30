@@ -152,6 +152,10 @@ func (s *travelService) List(ctx context.Context, p domain.Perms, q domain.Trave
 		Search: q.Search, Sort: sort, Today: s.today(),
 		Limit: q.Limit, Offset: q.Offset, WithStatusCounts: true,
 	}
+	var err error
+	if f.BudgetStates, err = budgetListStates(p, s.opts.Budgets != nil, q.Budget); err != nil {
+		return domain.TravelRequestPage{}, err
+	}
 	// Travel 1 or 2 see every request; an agent (18 only) sees its agency's
 	// (legacy agent-travel-search), without the engagement or agency search.
 	if p.Travel.Any(travelPrivNewRequests, travelPrivAllRequests) {
@@ -377,12 +381,20 @@ func (s *travelService) detail(ctx context.Context, p domain.Perms, r engagement
 	goSafe(ctx, &wg, nil, func() { person = s.people.get(ctx, r.TravellerEmail) })
 	goSafe(ctx, &wg, nil, func() { s.opts.Campaigns.Fill(ctx, d.Campaign) })
 	goSafe(ctx, &wg, nil, func() { d.Counts = s.counts(ctx, p, r.JobNumber, d.Tabs) })
+	var hold string
 	if s.opts.Budgets != nil {
 		goSafe(ctx, &wg, nil, func() { budget = s.opts.Budgets.TripView(ctx, p, r.JobNumber) })
+		if scope == domain.TravelScopeAgency {
+			goSafe(ctx, &wg, nil, func() { hold = s.opts.Budgets.ApprovalHold(ctx, r.JobNumber) })
+		}
 	}
 	wg.Wait()
 	if s.opts.Budgets != nil {
 		d.Budget = budget // a typed nil is written as null
+		if hold != "" {
+			// The agent sees why nothing can be done yet, and no action buttons.
+			d.BudgetHold, d.Actions = hold, domain.TravelRequestActions{}
+		}
 	}
 	d.Traveller.Name, d.BaseLocation = person.Name, person.Location
 	if travelSees(scope, "allocation") {
@@ -498,6 +510,13 @@ func (s *travelService) Update(ctx context.Context, p domain.Perms, jobNumber st
 	scope := travelScope(p, before.TravellerEmail, before.TravelAgentID)
 	if scope != domain.TravelScopeFull && scope != domain.TravelScopeAgency {
 		return domain.TravelRequestDetail{}, travelForbidden(travelNoAccess)
+	}
+
+	// A travel agent cannot proceed while the trip waits for budget approval or was rejected.
+	if s.opts.Budgets != nil && scope == domain.TravelScopeAgency {
+		if hold := s.opts.Budgets.ApprovalHold(ctx, jobNumber); hold != "" {
+			return domain.TravelRequestDetail{}, travelForbidden(budgetHoldMessage(hold))
+		}
 	}
 
 	newStatus := before.Status

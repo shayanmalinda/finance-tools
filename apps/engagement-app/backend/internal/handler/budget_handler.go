@@ -17,6 +17,7 @@
 package handler
 
 import (
+	"github.com/wso2-open-operations/finance-tools/apps/engagement-app/backend/internal/clients/engagemententity"
 	"net/http"
 	"strconv"
 	"strings"
@@ -201,7 +202,9 @@ func (h *BudgetHandler) NeedsLine(w http.ResponseWriter, r *http.Request) {
 		writeServiceError(w, r, err)
 		return
 	}
-	resp, err := h.svc.NeedsLine(r.Context(), p, year, limit, offset)
+	q := r.URL.Query()
+	resp, err := h.svc.NeedsLine(r.Context(), p, year, limit, offset, engagemententity.NeedsLineFilter{AllocationType: q.Get("allocationType"),
+		EngagementID: q.Get("engagementId"), Month: q.Get("month"), Search: strings.TrimSpace(q.Get("search"))})
 	if err != nil {
 		writeServiceError(w, r, err)
 		return
@@ -220,6 +223,43 @@ func (h *BudgetHandler) SetTripLine(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	resp, err := h.svc.SetTripLine(r.Context(), p, r.PathValue("jobNumber"), in.BudgetLineID)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, resp)
+}
+
+// Approvals handles GET /budgets/approvals?status=pending|decided&limit=&offset=.
+func (h *BudgetHandler) Approvals(w http.ResponseWriter, r *http.Request) {
+	p, ok := permsFrom(w, r)
+	if !ok {
+		return
+	}
+	limit, offset, err := pagination(r)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	resp, err := h.svc.Approvals(r.Context(), p, r.URL.Query().Get("status") == "decided", limit, offset)
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, resp)
+}
+
+// DecideApproval handles POST /budgets/trips/{jobNumber}/approval.
+func (h *BudgetHandler) DecideApproval(w http.ResponseWriter, r *http.Request) {
+	p, ok := permsFrom(w, r)
+	if !ok {
+		return
+	}
+	var in domain.BudgetApprovalDecide
+	if !decodeJSON(w, r, &in) {
+		return
+	}
+	resp, err := h.svc.DecideApproval(r.Context(), p, r.PathValue("jobNumber"), in)
 	if err != nil {
 		writeServiceError(w, r, err)
 		return

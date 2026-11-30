@@ -138,6 +138,14 @@ func insertTravelBudget(ctx context.Context, tx *sql.Tx, job string, in allocati
 		budgetNullable(b.ChosenBy), nullableActor(in.lastUpdatedBy)); err != nil {
 		return fmt.Errorf("allocation.insertTravel budget: %w", err)
 	}
+	if HasBudgetApproval() {
+		// A line that requires approval (and has an owner) starts the trip Pending.
+		if _, err := tx.ExecContext(ctx, `UPDATE travel_budget SET approval_status = `+
+			strings.Replace(budgetPendingFor, "l.id = ?", "l.id = travel_budget.budget_line_id", 1)+
+			` WHERE job_number = ?`, job); err != nil {
+			return fmt.Errorf("allocation.insertTravel budget approval: %w", err)
+		}
+	}
 	return audit.Inserted("travel_budget", "job_number", job).Record(ctx, tx,
 		audit.Event{Action: audit.Create, EntityType: "travel_budget", ParentType: "travel_request", ParentID: job, Actor: in.lastUpdatedBy})
 }

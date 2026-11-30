@@ -1188,6 +1188,7 @@ paths:
         - { name: clearanceStatus, in: query, schema: { type: array, items: { $ref: '#/components/schemas/ClearanceStatus' } } }
         - { name: consultant, in: query, schema: { type: array, items: { type: string } } }
         - { name: allocationType, in: query, schema: { type: array, items: { type: string } } }
+        - { name: budget, in: query, description: 'Budget filter, only while BUDGETS_ENABLED and for callers who may view budgets, else ignored. Any of notSet, pending, approved, rejected, noApproval.', schema: { type: array, items: { type: string, enum: [notSet, pending, approved, rejected, noApproval] } } }
         - { name: travelRequired, in: query, schema: { type: boolean } }
         - { name: startFrom, in: query, schema: { type: string, format: date } }
         - { name: endTo, in: query, schema: { type: string, format: date } }
@@ -1459,6 +1460,7 @@ paths:
         - { name: country, in: query, schema: { type: array, items: { type: string } } }
         - { name: agency, in: query, schema: { type: array, items: { type: string } } }
         - { name: status, in: query, schema: { type: array, items: { $ref: '#/components/schemas/TravelStatus' } } }
+        - { name: budget, in: query, description: 'Budget filter, only while BUDGETS_ENABLED and for callers who may view budgets, else ignored. Any of notSet, pending, approved, rejected, noApproval.', schema: { type: array, items: { type: string, enum: [notSet, pending, approved, rejected, noApproval] } } }
         - { name: startFrom, in: query, schema: { type: string, format: date } }
         - { name: endTo, in: query, schema: { type: string, format: date } }
         - name: sort
@@ -2624,8 +2626,10 @@ paths:
       tags: [Budgets]
       summary: Budget, spent, committed and left per line for a year
       description: >-
-        Needs Travel 1, 4, 5, 6, 35 or both super admin groups with Allocations
-        23 and Travel 29. Costs convert to USD at NetSuite's rate on the day
+        Needs Travel 1, 5, 29, 35 or both super admin groups with Allocations
+        23 and Travel 29. An owner of a line without those privileges gets the
+        summary of their own lines only (no unassigned spend, no Needs a Budget
+        Line count), anyone else 403. Costs convert to USD at NetSuite's rate on the day
         each trip was allocated. Not cached while some rate is missing
         (`ratesPending`).
       operationId: getBudgetSummary
@@ -2777,6 +2781,10 @@ paths:
       x-privileges: { allocations: [23], travel: [1, 4, 5, 6, 29, 35] }
       parameters:
         - { name: year, in: query, schema: { type: integer } }
+        - { name: allocationType, in: query, description: Allocation type name of the trip., schema: { type: string } }
+        - { name: engagementId, in: query, schema: { type: string } }
+        - { name: month, in: query, description: Start month., schema: { type: string, example: '2027-03' } }
+        - { name: search, in: query, description: 'Job number, traveller email or customer.', schema: { type: string } }
         - $ref: '#/components/parameters/Limit'
         - $ref: '#/components/parameters/Offset'
       responses:
@@ -2793,12 +2801,68 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /budgets/approvals:
+    get:
+      tags: [Budgets]
+      summary: Trips waiting for the caller's budget approval, or decided recently
+      description: 'An owner (email) of a line sees the trips on their lines, a super admin of both apps all of them. Anyone else gets approver false and no items. Pending trips oldest start first, decided ones (Approved, Rejected, last 90 days) most recent first.'
+      operationId: budgetApprovals
+      x-privileges: { allocations: [1], travel: [49] }
+      parameters:
+        - { name: status, in: query, schema: { type: string, enum: [pending, decided] }, description: Default pending. }
+        - { name: limit, in: query, schema: { type: integer } }
+        - { name: offset, in: query, schema: { type: integer } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/BudgetApprovalItem' } }
+                  total: { type: integer }
+                  approver: { type: boolean }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /budgets/trips/{jobNumber}/approval:
+    post:
+      tags: [Budgets]
+      summary: Approve or reject a trip on a line the caller owns
+      description: 'Any one owner of the line (or a super admin of both apps) decides, once. A second decision is 409 and sends no email. A decision emails "Budget Approved" or "Budget Rejected" to the owners, copying the allocator, the Travel Team and the assigned travel agent.'
+      operationId: budgetDecideApproval
+      x-privileges: { allocations: [1], travel: [49] }
+      parameters:
+        - { name: jobNumber, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [decision]
+              properties:
+                decision: { type: string, enum: [Approved, Rejected] }
+                reason: { type: string, maxLength: 500, description: Optional. }
+      responses:
+        '200':
+          description: The trip's budget with its decision
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TripBudgetView' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: The trip is not waiting for budget approval (already decided, or its line changed) }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /travel-requests/{jobNumber}/budget-line:
     put:
       tags: [Budgets]
       summary: Choose or clear the budget line of a trip
       operationId: setTripBudgetLine
-      x-privileges: { travel: [1, 4, 5, 6, 29] }
+      description: 'The Travel Team may at any time. Anyone who may allocate the trip''s engagement (Allocations 6, 16 or 21 and the per-type rule) may once its budget approval is Rejected. A different line that requires approval starts a new approval (Pending) and emails its owners, a line that needs none ends the approval.'
+      x-privileges: { travel: [1, 5, 29], allocations: [6, 16, 21] }
       parameters:
         - { name: jobNumber, in: path, required: true, schema: { type: string } }
       requestBody:
@@ -3050,6 +3114,11 @@ components:
           $ref: '#/components/schemas/TravelAccess'
         workQueues:
           $ref: '#/components/schemas/WorkQueues'
+        budgetOwner:
+          type: boolean
+          description: >-
+            True when the caller owns an Active travel budget line. Only sent while
+            BUDGETS_ENABLED. Owners need it to find their Budget Approvals.
         accessRequestEmail:
           type: string
           format: email
@@ -4000,6 +4069,8 @@ components:
           properties:
             jobNumber: { type: string }
             canOpen: { type: boolean }
+            budgetApproval: { type: string, enum: [Pending, Approved, Rejected], description: 'Only when BUDGETS_ENABLED and the trip needs approval.' }
+            canChooseBudgetLine: { type: boolean, description: 'The trip is Rejected and the caller may allocate this engagement: PUT /travel-requests/{jobNumber}/budget-line is open to them.' }
         actions: { $ref: '#/components/schemas/AllocationActions' }
     AllocationWithEngagement:
       allOf:
@@ -4192,6 +4263,7 @@ components:
           required: [scope, tabs]
           properties:
             scope: { type: string, enum: [full, agency, own] }
+            budgetHold: { type: string, enum: [Pending, Rejected], description: 'Only with BUDGETS_ENABLED, for an agent while the trip waits for budget approval or was rejected. The agent gets no actions and the server refuses their updates, invoices and per diems.' }
             budget:
               allOf: [{ $ref: '#/components/schemas/TripBudgetView' }]
               nullable: true
@@ -4574,6 +4646,7 @@ components:
         name: { type: string, description: '"Sales: EU", "R&D: ...", "G&A: ..." or the bare sub-function.' }
         holderEmails: { type: array, items: { type: string }, description: Work emails of the holders, sorted. Empty for callers without budget view or edit access. }
         amountUsd: { type: number }
+        approvalRequired: { type: boolean, description: 'Trips on the line need approval from one of its owners. Never true without an owner. Default false.' }
         status: { type: string, enum: [Active, Retired] }
         sortOrder: { type: integer }
         updatedBy: { type: string, nullable: true }
@@ -4589,6 +4662,7 @@ components:
         amountUsd: { type: number, minimum: 0 }
         sortOrder: { type: integer }
         status: { type: string, enum: [Active, Retired], description: Update only and required there. }
+        approvalRequired: { type: boolean, description: 'When present, sets the switch. true needs at least one owner after the request (400 "Add an owner before turning approval on."). Removing the last owner while it stays on is 400 "Add another owner or turn off approval first."' }
     BudgetAllocationTypeRule:
       type: object
       properties:
@@ -4615,6 +4689,35 @@ components:
         chosenBy: { type: string, enum: [USER, SYSTEM], nullable: true }
         needsLine: { type: boolean }
         canEdit: { type: boolean }
+        approval:
+          allOf: [{ $ref: '#/components/schemas/BudgetApprovalView' }]
+          nullable: true
+          description: 'The owners'' approval. null when the trip needs none (UI: Awaiting Budget Approval, Budget Approved, Budget Rejected).'
+    BudgetApprovalView:
+      type: object
+      properties:
+        status: { type: string, enum: [Pending, Approved, Rejected] }
+        reason: { type: string, nullable: true }
+        decidedBy: { type: string, nullable: true }
+        decidedAt: { type: string, nullable: true }
+    BudgetApprovalItem:
+      type: object
+      properties:
+        jobNumber: { type: string }
+        travellerEmail: { type: string, nullable: true }
+        travellerName: { type: string, nullable: true }
+        country: { type: string, nullable: true }
+        startDate: { type: string, nullable: true }
+        endDate: { type: string, nullable: true }
+        allocationType: { type: string, nullable: true }
+        customerName: { type: string, nullable: true }
+        line: { $ref: '#/components/schemas/BudgetLineRef' }
+        leftUsd: { type: number, nullable: true, description: Pending list only. }
+        typicalCostUsd: { type: number, nullable: true, description: Pending list only. }
+        allocatorEmail: { type: string, nullable: true }
+        allocatorName: { type: string, nullable: true }
+        approval: { $ref: '#/components/schemas/BudgetApprovalView' }
+        canDecide: { type: boolean }
     BudgetPreview:
       type: object
       required: [inScope]
@@ -4686,6 +4789,7 @@ components:
               name: { type: string }
               holderEmails: { type: array, items: { type: string } }
               status: { type: string }
+              approvalRequired: { type: boolean }
               budgetUsd: { type: number }
               spentUsd: { type: number }
               committedUsd: { type: number }

@@ -42,7 +42,8 @@ func newBudgets(a *area) *service.BudgetService {
 		return nil
 	}
 	return service.NewBudgetService(entity, a.HR, a.Email, a.Rates, service.BudgetOptions{
-		LineRecipients: a.Budgets.LineRecipients, AppBaseURL: a.Recipients.AppBaseURL, CacheTTL: a.Budgets.CacheTTL, Now: a.Now})
+		LineRecipients: a.Budgets.LineRecipients, AppBaseURL: a.Recipients.AppBaseURL,
+		TravelGroup: a.Recipients.TravelGroup, AllocationsGroup: a.Recipients.AllocationsGroup, CacheTTL: a.Budgets.CacheTTL, Now: a.Now})
 }
 
 // budgetHooks is the budgets service as the other areas see it: a nil
@@ -63,11 +64,14 @@ func registerBudgetRoutes(a *area) {
 	h := handler.NewBudgetHandler(a.budgets)
 	alloc := func(ids ...int) domain.Gate { return domain.Gate{domain.AppAllocations: ids} }
 	viewGate := domain.Gate{domain.AppAllocations: {23}, domain.AppTravel: {1, 5, 29, 35}}
+	// Owners need no role of their own: every employee passes this gate and the
+	// service checks that they own a line (or are super admins of both apps).
+	ownerGate := domain.Gate{domain.AppAllocations: {1}, domain.AppTravel: {49}}
 	adminGate := domain.Gate{domain.AppAllocations: {23}, domain.AppTravel: {29}}
 
 	// The preview is for whoever allocates; the service applies no other rule.
 	a.handle("GET /budgets/preview", alloc(6, 16, 20, 21, 32, 33), h.Preview)
-	a.handle("GET /budgets/summary", viewGate, h.Summary)
+	a.handle("GET /budgets/summary", domain.Gate{domain.AppAllocations: {1, 23}, domain.AppTravel: {1, 5, 29, 35, 49}}, h.Summary)
 	// Lines feed the pickers (every allocator, engagement editor and Travel
 	// Team member) and Settings (retired lines for the budget admin only).
 	a.handle("GET /budgets/lines", domain.Gate{
@@ -80,5 +84,11 @@ func registerBudgetRoutes(a *area) {
 	a.handle("GET /budgets/allocation-type-rules", domain.Gate{domain.AppAllocations: {23, 25}, domain.AppTravel: {29}}, h.AllocationTypeRules)
 	a.handle("PUT /budgets/allocation-type-rules/{allocationTypeId}", adminGate, h.SaveAllocationTypeRule)
 	a.handle("GET /budgets/needs-line", viewGate, h.NeedsLine)
-	a.handle("PUT /travel-requests/{jobNumber}/budget-line", domain.Gate{domain.AppTravel: {1, 5, 29}}, h.SetTripLine)
+	a.handle("GET /budgets/approvals", ownerGate, h.Approvals)
+	a.handle("POST /budgets/trips/{jobNumber}/approval", ownerGate, h.DecideApproval)
+	// The Travel Team, and the allocator of a Rejected trip (the service checks).
+	a.handle("PUT /travel-requests/{jobNumber}/budget-line", domain.Gate{
+		domain.AppAllocations: {6, 16, 21},
+		domain.AppTravel:      {1, 5, 29},
+	}, h.SetTripLine)
 }

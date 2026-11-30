@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 // BudgetAPI is what the Travel Budgets area needs from the Engagement Entity
@@ -46,6 +47,14 @@ type BudgetAPI interface {
 	SetBudgetTrip(ctx context.Context, jobNumber string, lineID *int, updatedBy string) (BudgetTrip, error)
 	BudgetLedger(ctx context.Context, from, to string, unassigned bool) (BudgetLedger, error)
 	BudgetNeedsLine(ctx context.Context, year, limit, offset int) (BudgetNeedsLinePage, error)
+	// BudgetNeedsLineFiltered is BudgetNeedsLine narrowed by allocation type, engagement, start month and a search.
+	BudgetNeedsLineFiltered(ctx context.Context, year, limit, offset int, f NeedsLineFilter) (BudgetNeedsLinePage, error)
+	// BudgetApprovals lists trips Pending (or decided in the last 90 days) on
+	// lineIDs; nil lineIDs is every line.
+	BudgetApprovals(ctx context.Context, decided bool, lineIDs []int, limit, offset int) (BudgetNeedsLinePage, error)
+	// DecideBudgetApproval records Approved or Rejected for a trip Pending on
+	// lineID. The entity answers 409 when it is not.
+	DecideBudgetApproval(ctx context.Context, jobNumber string, in BudgetApprovalDecision) (BudgetTrip, error)
 }
 
 // BudgetYear is a budget year with its date bounds.
@@ -65,10 +74,12 @@ type BudgetLine struct {
 	SubFunction  string   `json:"subFunction"`
 	HolderEmails []string `json:"holderEmails"`
 	AmountUSD    float64  `json:"amountUsd"`
-	Status       string   `json:"status"`
-	SortOrder    int      `json:"sortOrder"`
-	UpdatedBy    *string  `json:"updatedBy"`
-	UpdatedAt    *string  `json:"updatedAt"`
+	// ApprovalRequired: trips on the line need one of its owners to approve.
+	ApprovalRequired bool    `json:"approvalRequired"`
+	Status           string  `json:"status"`
+	SortOrder        int     `json:"sortOrder"`
+	UpdatedBy        *string `json:"updatedBy"`
+	UpdatedAt        *string `json:"updatedAt"`
 }
 
 // BudgetLineCreate is POST /budgets/lines.
@@ -80,7 +91,9 @@ type BudgetLineCreate struct {
 	HolderEmails *[]string `json:"holderEmails,omitempty"`
 	AmountUSD    float64   `json:"amountUsd"`
 	SortOrder    int       `json:"sortOrder"`
-	CreatedBy    string    `json:"createdBy"`
+	// ApprovalRequired false is sent as absent: the entity default is off.
+	ApprovalRequired *bool  `json:"approvalRequired,omitempty"`
+	CreatedBy        string `json:"createdBy"`
 }
 
 // BudgetLineUpdate is PUT /budgets/lines/{id}: every field is sent, the code
@@ -92,7 +105,9 @@ type BudgetLineUpdate struct {
 	AmountUSD    float64   `json:"amountUsd"`
 	SortOrder    int       `json:"sortOrder"`
 	Status       string    `json:"status"`
-	UpdatedBy    string    `json:"updatedBy"`
+	// ApprovalRequired, when set, changes the switch; nil leaves it.
+	ApprovalRequired *bool  `json:"approvalRequired,omitempty"`
+	UpdatedBy        string `json:"updatedBy"`
 }
 
 // BudgetAllocationTypeRule says how an allocation type picks a line.
@@ -145,6 +160,32 @@ type BudgetTrip struct {
 	ChosenBy         *string `json:"chosenBy"`
 	RateDate         *string `json:"rateDate"`
 	HasRow           bool    `json:"hasRow"`
+	// AddedBy is the allocator. AgentEmails (single-trip read only) are the
+	// active people of the assigned travel agency.
+	AddedBy     *string  `json:"addedBy"`
+	AgentEmails []string `json:"agentEmails"`
+	// ApprovalStatus is Pending, Approved or Rejected; nil when no approval is needed.
+	ApprovalStatus    *string `json:"approvalStatus"`
+	ApprovalReason    *string `json:"approvalReason"`
+	ApprovalDecidedBy *string `json:"approvalDecidedBy"`
+	ApprovalDecidedAt *string `json:"approvalDecidedAt"`
+}
+
+// NeedsLineFilter narrows the Needs a Budget Line list. Empty fields are not sent.
+type NeedsLineFilter struct {
+	AllocationType string
+	EngagementID   string
+	// Month is YYYY-MM.
+	Month  string
+	Search string
+}
+
+// BudgetApprovalDecision is POST /budgets/trips/{jobNumber}/approval.
+type BudgetApprovalDecision struct {
+	Decision     string  `json:"decision"`
+	BudgetLineID int     `json:"budgetLineId"`
+	Reason       *string `json:"reason,omitempty"`
+	DecidedBy    string  `json:"decidedBy"`
 }
 
 // BudgetLedgerTrip is a trip of the ledger range with its line.
@@ -347,5 +388,43 @@ func (c *HTTPClient) BudgetNeedsLine(ctx context.Context, year, limit, offset in
 	q := url.Values{"year": {strconv.Itoa(year)}, "limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
 	var out BudgetNeedsLinePage
 	err := c.rest.Get(ctx, withQuery("/budgets/needs-line", q), &out)
+	return out, err
+}
+
+// BudgetNeedsLineFiltered calls GET /budgets/needs-line with the filters.
+func (c *HTTPClient) BudgetNeedsLineFiltered(ctx context.Context, year, limit, offset int, f NeedsLineFilter) (BudgetNeedsLinePage, error) {
+	q := url.Values{"year": {strconv.Itoa(year)}, "limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
+	for k, v := range map[string]string{"allocationType": f.AllocationType, "engagementId": f.EngagementID, "month": f.Month, "search": f.Search} {
+		if v != "" {
+			q.Set(k, v)
+		}
+	}
+	var out BudgetNeedsLinePage
+	err := c.rest.Get(ctx, withQuery("/budgets/needs-line", q), &out)
+	return out, err
+}
+
+// BudgetApprovals calls GET /budgets/approvals.
+func (c *HTTPClient) BudgetApprovals(ctx context.Context, decided bool, lineIDs []int, limit, offset int) (BudgetNeedsLinePage, error) {
+	q := url.Values{"limit": {strconv.Itoa(limit)}, "offset": {strconv.Itoa(offset)}}
+	if decided {
+		q.Set("status", "decided")
+	}
+	if lineIDs != nil {
+		ids := make([]string, len(lineIDs))
+		for i, id := range lineIDs {
+			ids[i] = strconv.Itoa(id)
+		}
+		q.Set("lineIds", strings.Join(ids, ","))
+	}
+	var out BudgetNeedsLinePage
+	err := c.rest.Get(ctx, withQuery("/budgets/approvals", q), &out)
+	return out, err
+}
+
+// DecideBudgetApproval calls POST /budgets/trips/{jobNumber}/approval.
+func (c *HTTPClient) DecideBudgetApproval(ctx context.Context, jobNumber string, in BudgetApprovalDecision) (BudgetTrip, error) {
+	var out BudgetTrip
+	err := c.rest.Post(ctx, "/budgets/trips/"+pathSegment(jobNumber)+"/approval", in, &out)
 	return out, err
 }

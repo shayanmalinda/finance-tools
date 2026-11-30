@@ -42,6 +42,13 @@ const (
 	BudgetRuleNone       = "NONE"
 )
 
+// Budget approval statuses of a trip.
+const (
+	BudgetApprovalPending  = "Pending"
+	BudgetApprovalApproved = "Approved"
+	BudgetApprovalRejected = "Rejected"
+)
+
 // Budget line statuses.
 const (
 	BudgetLineActive  = "Active"
@@ -58,10 +65,13 @@ type BudgetLine struct {
 	Name         string   `json:"name"`
 	HolderEmails []string `json:"holderEmails"`
 	AmountUSD    float64  `json:"amountUsd"`
-	Status       string   `json:"status"`
-	SortOrder    int      `json:"sortOrder"`
-	UpdatedBy    *string  `json:"updatedBy"`
-	UpdatedAt    *string  `json:"updatedAt"`
+	// ApprovalRequired: trips on the line need approval from one of the owners
+	// (holderEmails). Never true without an owner.
+	ApprovalRequired bool    `json:"approvalRequired"`
+	Status           string  `json:"status"`
+	SortOrder        int     `json:"sortOrder"`
+	UpdatedBy        *string `json:"updatedBy"`
+	UpdatedAt        *string `json:"updatedAt"`
 }
 
 // BudgetLineInput is the body of POST and PUT /budgets/lines. Year and Code
@@ -77,6 +87,9 @@ type BudgetLineInput struct {
 	AmountUSD    float64   `json:"amountUsd"`
 	SortOrder    int       `json:"sortOrder"`
 	Status       string    `json:"status"`
+	// ApprovalRequired, when sent, sets the switch (needs an owner); omitted
+	// leaves it.
+	ApprovalRequired *bool `json:"approvalRequired"`
 }
 
 // BudgetLines is the list of lines.
@@ -186,6 +199,7 @@ type BudgetSummaryLine struct {
 	Name                 string   `json:"name"`
 	HolderEmails         []string `json:"holderEmails"`
 	Status               string   `json:"status"`
+	ApprovalRequired     bool     `json:"approvalRequired"`
 	BudgetUSD            float64  `json:"budgetUsd"`
 	SpentUSD             float64  `json:"spentUsd"`
 	CommittedUSD         float64  `json:"committedUsd"`
@@ -243,6 +257,54 @@ type TripBudgetView struct {
 	ChosenBy  *string        `json:"chosenBy"`
 	NeedsLine bool           `json:"needsLine"`
 	CanEdit   bool           `json:"canEdit"`
+	// Approval is the owners' approval of the trip, null when none is needed.
+	Approval *BudgetApprovalView `json:"approval"`
+}
+
+// BudgetApprovalView is the approval of a trip. Status is Pending, Approved or
+// Rejected. The UI says "Awaiting Budget Approval", "Budget Approved" and
+// "Budget Rejected".
+type BudgetApprovalView struct {
+	Status    string  `json:"status"`
+	Reason    *string `json:"reason"`
+	DecidedBy *string `json:"decidedBy"`
+	DecidedAt *string `json:"decidedAt"`
+}
+
+// BudgetApprovalItem is a trip in the Budget Approvals list.
+type BudgetApprovalItem struct {
+	JobNumber      string             `json:"jobNumber"`
+	TravellerEmail *string            `json:"travellerEmail"`
+	TravellerName  *string            `json:"travellerName"`
+	Country        *string            `json:"country"`
+	StartDate      *string            `json:"startDate"`
+	EndDate        *string            `json:"endDate"`
+	AllocationType *string            `json:"allocationType"`
+	CustomerName   *string            `json:"customerName"`
+	Line           *BudgetLineRef     `json:"line"`
+	LeftUSD        *float64           `json:"leftUsd"`
+	TypicalCostUSD *float64           `json:"typicalCostUsd"`
+	AllocatorEmail *string            `json:"allocatorEmail"`
+	AllocatorName  *string            `json:"allocatorName"`
+	Approval       BudgetApprovalView `json:"approval"`
+	// CanDecide: the caller owns the line (or is a super admin of both apps)
+	// and the trip is Pending.
+	CanDecide bool `json:"canDecide"`
+}
+
+// BudgetApprovalPage is GET /budgets/approvals. Approver is false for a
+// caller who owns no line and is no super admin (the list is then empty).
+type BudgetApprovalPage struct {
+	Items    []BudgetApprovalItem `json:"items"`
+	Total    int                  `json:"total"`
+	Approver bool                 `json:"approver"`
+}
+
+// BudgetApprovalDecide is the body of POST /budgets/trips/{jobNumber}/approval.
+type BudgetApprovalDecide struct {
+	// Decision is Approved or Rejected.
+	Decision string `json:"decision"`
+	Reason   string `json:"reason"`
 }
 
 // TripBudgetSet is the body of PUT /travel-requests/{jobNumber}/budget-line.

@@ -46,7 +46,9 @@ type BudgetService interface {
 	SetEngagementLine(ctx context.Context, engagementID string, in domain.BudgetEngagementLineRequest) (domain.BudgetEngagementLine, error)
 	Trip(ctx context.Context, jobNumber string) (domain.BudgetTrip, error)
 	SetTripLine(ctx context.Context, jobNumber string, in domain.BudgetTripRequest) (domain.BudgetTrip, error)
-	NeedsLine(ctx context.Context, year, limit, offset int) (domain.BudgetNeedsLineResponse, error)
+	NeedsLine(ctx context.Context, year, limit, offset int, f domain.BudgetNeedsLineFilter) (domain.BudgetNeedsLineResponse, error)
+	Approvals(ctx context.Context, f domain.BudgetApprovalFilter) (domain.BudgetNeedsLineResponse, error)
+	DecideApproval(ctx context.Context, jobNumber string, in domain.BudgetApprovalRequest) (domain.BudgetTrip, error)
 	Ledger(ctx context.Context, f domain.BudgetLedgerFilter) (domain.BudgetLedger, error)
 }
 
@@ -93,6 +95,17 @@ func budgetHolders(in *[]string) (*[]string, error) {
 	}
 	sort.Strings(out)
 	return &out, nil
+}
+
+// budgetApprovalNeedsOwner is the one rule of approval_required.
+const budgetApprovalNeedsOwner = "Add an owner before turning approval on, or turn approval off."
+
+// budgetApprovalOK checks that a line that requires approval keeps an owner.
+func budgetApprovalOK(required bool, owners int) error {
+	if required && owners == 0 {
+		return budgetBad(budgetApprovalNeedsOwner)
+	}
+	return nil
 }
 
 // budgetBlank is nil for a blank string, else the trimmed value.
@@ -165,6 +178,13 @@ func (s *budgetService) CreateLine(ctx context.Context, in domain.BudgetLineCrea
 		return domain.BudgetLine{}, err
 	}
 	in.HolderEmails = holders
+	owners := 0
+	if holders != nil {
+		owners = len(*holders)
+	}
+	if err := budgetApprovalOK(in.ApprovalRequired != nil && *in.ApprovalRequired, owners); err != nil {
+		return domain.BudgetLine{}, err
+	}
 	years, err := s.repo.Years(ctx)
 	if err != nil {
 		return domain.BudgetLine{}, err
@@ -208,8 +228,24 @@ func (s *budgetService) UpdateLine(ctx context.Context, id int, in domain.Budget
 		return domain.BudgetLine{}, err
 	}
 	in.HolderEmails = holders
-	if _, err := s.line(ctx, id); err != nil {
+	cur, err := s.line(ctx, id)
+	if err != nil {
 		return domain.BudgetLine{}, err
+	}
+	// What the line will be after the update: the owners and switch sent, else the current ones.
+	owners, required := len(cur.HolderEmails), cur.ApprovalRequired
+	if holders != nil {
+		owners = len(*holders)
+	}
+	if in.ApprovalRequired != nil {
+		required = *in.ApprovalRequired
+	}
+	if err := budgetApprovalOK(required, owners); err != nil {
+		return domain.BudgetLine{}, err
+	}
+	if in.ApprovalRequired == nil && cur.ApprovalRequired && owners == 0 {
+		off := false // unreachable through the checks above, kept as the rule's guard
+		in.ApprovalRequired = &off
 	}
 	if err := s.repo.UpdateLine(ctx, id, in); err != nil {
 		return domain.BudgetLine{}, err
@@ -354,7 +390,7 @@ func (s *budgetService) SetTripLine(ctx context.Context, jobNumber string, in do
 	return s.repo.Trip(ctx, jobNumber)
 }
 
-func (s *budgetService) NeedsLine(ctx context.Context, year, limit, offset int) (domain.BudgetNeedsLineResponse, error) {
+func (s *budgetService) NeedsLine(ctx context.Context, year, limit, offset int, f domain.BudgetNeedsLineFilter) (domain.BudgetNeedsLineResponse, error) {
 	if err := budgetReady(); err != nil {
 		return domain.BudgetNeedsLineResponse{}, err
 	}
@@ -368,8 +404,56 @@ func (s *budgetService) NeedsLine(ctx context.Context, year, limit, offset int) 
 	if offset < 0 {
 		return domain.BudgetNeedsLineResponse{}, budgetBad("offset must be 0 or more")
 	}
-	items, total, err := s.repo.NeedsLine(ctx, year, limit, offset)
+	f.AllocationType, f.EngagementID, f.Month, f.Search = strings.TrimSpace(f.AllocationType), strings.TrimSpace(f.EngagementID), strings.TrimSpace(f.Month), strings.TrimSpace(f.Search)
+	if f.Month != "" {
+		if _, err := time.Parse("2006-01", f.Month); err != nil {
+			return domain.BudgetNeedsLineResponse{}, budgetBad("month must be YYYY-MM")
+		}
+	}
+	items, total, err := s.repo.NeedsLine(ctx, year, limit, offset, f)
 	return domain.BudgetNeedsLineResponse{Items: items, Total: total}, err
+}
+
+func (s *budgetService) Approvals(ctx context.Context, f domain.BudgetApprovalFilter) (domain.BudgetNeedsLineResponse, error) {
+	if err := budgetReady(); err != nil {
+		return domain.BudgetNeedsLineResponse{}, err
+	}
+	if f.Limit <= 0 {
+		f.Limit = 50
+	}
+	f.Limit = min(f.Limit, domain.BudgetNeedsLineMax)
+	if f.Offset < 0 {
+		return domain.BudgetNeedsLineResponse{}, budgetBad("offset must be 0 or more")
+	}
+	items, total, err := s.repo.Approvals(ctx, f)
+	return domain.BudgetNeedsLineResponse{Items: items, Total: total}, err
+}
+
+// DecideApproval records one decision on a Pending trip. A second decision, or
+// one for a line the trip has left, is a conflict.
+func (s *budgetService) DecideApproval(ctx context.Context, jobNumber string, in domain.BudgetApprovalRequest) (domain.BudgetTrip, error) {
+	if _, err := s.Trip(ctx, jobNumber); err != nil {
+		return domain.BudgetTrip{}, err
+	}
+	d, ok := canonical(strings.TrimSpace(in.Decision), domain.BudgetApprovalApproved, domain.BudgetApprovalRejected)
+	if !ok {
+		return domain.BudgetTrip{}, budgetBad("decision must be Approved or Rejected.")
+	}
+	in.Decision, in.Reason = d, budgetBlank(in.Reason)
+	if in.Reason != nil && len([]rune(*in.Reason)) > 500 {
+		return domain.BudgetTrip{}, budgetBad("The reason can have at most 500 characters.")
+	}
+	if in.BudgetLineID <= 0 {
+		return domain.BudgetTrip{}, budgetBad("budgetLineId is required.")
+	}
+	done, err := s.repo.DecideApproval(ctx, jobNumber, in.BudgetLineID, in)
+	if err != nil {
+		return domain.BudgetTrip{}, err
+	}
+	if !done {
+		return domain.BudgetTrip{}, &apierror.ConflictError{Msg: "This trip is not waiting for approval on that budget line."}
+	}
+	return s.repo.Trip(ctx, jobNumber)
 }
 
 // budgetLedgerMaxDays bounds a ledger range (two years).

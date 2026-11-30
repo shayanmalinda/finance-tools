@@ -75,6 +75,13 @@ func main() {
 		cancel()
 		log.Fatalf("read travelapp schema: %v", err)
 	}
+	hasApproval := false
+	if hasBudget {
+		if hasApproval, err = repository.DetectBudgetApproval(ctx, pools.Travel); err != nil {
+			cancel()
+			log.Fatalf("read travelapp schema: %v", err)
+		}
+	}
 	allocAudit, err := audit.TableExists(ctx, pools.Allocation)
 	if err != nil {
 		cancel()
@@ -100,6 +107,11 @@ func main() {
 	repository.SetBudgetTables(hasBudget)
 	if !hasBudget {
 		log.Println("WARNING: the travel budget tables are missing (run Resources/travelapp_table_update_v1.2.0.sql): /budgets/* answers 503 and new trips get no budget row")
+	}
+
+	repository.SetBudgetApproval(hasApproval)
+	if hasBudget && !hasApproval {
+		log.Println("WARNING: the budget approval columns are missing (run Resources/travelapp_table_update_v1.2.2.sql): no trip needs budget approval")
 	}
 
 	gate := auth.Off

@@ -55,6 +55,10 @@ func (budgetRouteEntity) BudgetLedger(context.Context, string, string, bool) (en
 	return engagemententity.BudgetLedger{}, nil
 }
 
+func (budgetRouteEntity) BudgetNeedsLineFiltered(context.Context, int, int, int, engagemententity.NeedsLineFilter) (engagemententity.BudgetNeedsLinePage, error) {
+	return engagemententity.BudgetNeedsLinePage{}, nil
+}
+
 func (budgetRouteEntity) BudgetNeedsLine(context.Context, int, int, int) (engagemententity.BudgetNeedsLinePage, error) {
 	return engagemententity.BudgetNeedsLinePage{}, nil
 }
@@ -69,6 +73,14 @@ func (budgetRouteEntity) AllocationTypes(context.Context, engagemententity.Alloc
 
 func (budgetRouteEntity) AllocationEngagement(context.Context, string) (engagemententity.AllocationEngagement, error) {
 	return engagemententity.AllocationEngagement{}, nil
+}
+
+func (budgetRouteEntity) BudgetTrip(_ context.Context, job string) (engagemententity.BudgetTrip, error) {
+	return engagemententity.BudgetTrip{JobNumber: job}, nil
+}
+
+func (budgetRouteEntity) BudgetApprovals(context.Context, bool, []int, int, int) (engagemententity.BudgetNeedsLinePage, error) {
+	return engagemententity.BudgetNeedsLinePage{}, nil
 }
 
 func (budgetRouteEntity) SetBudgetTrip(_ context.Context, job string, _ *int, _ string) (engagemententity.BudgetTrip, error) {
@@ -95,6 +107,8 @@ var budgetRoutes = []struct{ method, path, body string }{
 	{http.MethodPut, "/budgets/allocation-type-rules/12", `{"ruleKind":"NONE"}`},
 	{http.MethodGet, "/budgets/needs-line?year=2027", ""},
 	{http.MethodPut, "/travel-requests/TRV-2027-01-0001/budget-line", `{"budgetLineId":1}`},
+	{http.MethodGet, "/budgets/approvals", ""},
+	{http.MethodPost, "/budgets/trips/TRV-2027-01-0001/approval", `{"decision":"Approved"}`},
 }
 
 func TestBudgetRoutes_OffRegistersNothing(t *testing.T) {
@@ -109,8 +123,16 @@ func TestBudgetRoutes_OffRegistersNothing(t *testing.T) {
 func TestBudgetRoutes_Gates(t *testing.T) {
 	employee := newBudgetRouter(true, "wso2-employees")
 	for _, c := range budgetRoutes {
-		if rec := allocDo(employee, c.method, c.path, c.body); rec.Code != http.StatusForbidden {
-			t.Errorf("employee %s %s: status = %d, want 403", c.method, c.path, rec.Code)
+		// Every employee passes the owner routes: the service says who owns a line.
+		want := http.StatusForbidden
+		switch {
+		case c.path == "/budgets/approvals":
+			want = http.StatusOK
+		case strings.HasSuffix(c.path, "/approval"):
+			want = http.StatusConflict // the trip is not Pending
+		}
+		if rec := allocDo(employee, c.method, c.path, c.body); rec.Code != want {
+			t.Errorf("employee %s %s: status = %d, want %d", c.method, c.path, rec.Code, want)
 		}
 	}
 	status := func(h http.Handler, method, path, body string) int { return allocDo(h, method, path, body).Code }
@@ -140,6 +162,10 @@ func TestBudgetRoutes_Gates(t *testing.T) {
 	}
 	if got := status(allocator, http.MethodGet, "/budgets/summary", ""); got != http.StatusForbidden {
 		t.Errorf("allocator summary = %d", got)
+	}
+	// The allocator passes the set-line gate for a Rejected trip: the service refuses any other.
+	if got := status(allocator, http.MethodPut, "/travel-requests/TRV-1/budget-line", `{"budgetLineId":1}`); got != http.StatusForbidden {
+		t.Errorf("allocator set line on a trip that is not rejected = %d, want the service 403", got)
 	}
 	// The Travel Team sets a line, and the budget admin needs both groups.
 	team := newBudgetRouter(true, "travel-team")

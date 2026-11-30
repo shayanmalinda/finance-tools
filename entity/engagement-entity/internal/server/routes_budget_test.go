@@ -69,6 +69,8 @@ func TestBudgetRoutes_Validation(t *testing.T) {
 		{"PUT", "/budgets/lines/0", `{}`},
 		{"PUT", "/budgets/allocation-type-rules/12", `{"ruleKind":"MAYBE"}`},
 		{"GET", "/budgets/needs-line", ""},
+		{"GET", "/budgets/approvals?lineIds=x", ""},
+		{"POST", "/budgets/trips/TRV-1/approval", `{"unknown":1}`},
 		{"GET", "/budgets/ledger", ""},
 		{"GET", "/budgets/ledger?from=2027-01-01&to=2027-12-31&unassigned=x", ""},
 	} {
@@ -81,7 +83,7 @@ func TestBudgetRoutes_Validation(t *testing.T) {
 func TestBudgetRoutes_ReadsAndWrites(t *testing.T) {
 	withBudgetTables(t, true)
 	h, _, tm := newTestRouter(t)
-	lineCols := []string{"id", "y", "code", "f", "s", "amt", "st", "so", "ub", "ua"}
+	lineCols := []string{"id", "y", "code", "f", "s", "amt", "st", "so", "ub", "ua", "ap"}
 
 	tm.ExpectQuery("FROM budget_year").WillReturnRows(sqlmock.NewRows([]string{"y", "s", "e", "a"}).AddRow(2027, "2027-01-01", "2027-12-31", true))
 	rec := engagementServe(h, "GET", "/budgets/years", "")
@@ -90,7 +92,7 @@ func TestBudgetRoutes_ReadsAndWrites(t *testing.T) {
 	}
 
 	tm.ExpectQuery("FROM budget_line AS l").WillReturnRows(sqlmock.NewRows(lineCols).
-		AddRow(7, 2027, "SALES_APAC", "Sales", "APAC", 60000.0, "Active", 30, nil, nil))
+		AddRow(7, 2027, "SALES_APAC", "Sales", "APAC", 60000.0, "Active", 30, nil, nil, 0))
 	tm.ExpectQuery("FROM budget_line_holder").WillReturnRows(sqlmock.NewRows([]string{"line_id", "email"}).AddRow(7, "genie@wso2.com"))
 	rec = engagementServe(h, "GET", "/budgets/lines?year=2027", "")
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"code":"SALES_APAC"`) || !strings.Contains(rec.Body.String(), `"holderEmails":["genie@wso2.com"]`) {
@@ -105,7 +107,7 @@ func TestBudgetRoutes_ReadsAndWrites(t *testing.T) {
 	tm.ExpectExec("INSERT INTO budget_line_holder").WithArgs(int64(8), "a@wso2.com").WillReturnResult(sqlmock.NewResult(0, 1))
 	tm.ExpectCommit()
 	tm.ExpectQuery("FROM budget_line AS l WHERE l.id = ?").WillReturnRows(sqlmock.NewRows(lineCols).
-		AddRow(8, 2027, "NEW", "Sales", "New", 10.0, "Active", 0, nil, nil))
+		AddRow(8, 2027, "NEW", "Sales", "New", 10.0, "Active", 0, nil, nil, 0))
 	tm.ExpectQuery("FROM budget_line_holder").WillReturnRows(sqlmock.NewRows([]string{"line_id", "email"}).AddRow(8, "a@wso2.com"))
 	rec = engagementServe(h, "POST", "/budgets/lines", `{"year":2027,"code":"NEW","functionName":"Sales","subFunction":"New","amountUsd":10,"createdBy":"a@b.c","holderEmails":["A@wso2.com","a@WSO2.com"]}`)
 	if rec.Code != http.StatusCreated {
@@ -121,7 +123,7 @@ func TestBudgetRoutes_ReadsAndWrites(t *testing.T) {
 
 	// DELETE: soft retire, 204.
 	tm.ExpectQuery("FROM budget_line AS l WHERE l.id = ?").WillReturnRows(sqlmock.NewRows(lineCols).
-		AddRow(7, 2027, "SALES_APAC", "Sales", "APAC", 60000.0, "Active", 30, nil, nil))
+		AddRow(7, 2027, "SALES_APAC", "Sales", "APAC", 60000.0, "Active", 30, nil, nil, 0))
 	tm.ExpectQuery("FROM budget_line_holder").WillReturnRows(sqlmock.NewRows([]string{"line_id", "email"}))
 	tm.ExpectBegin()
 	tm.ExpectExec("UPDATE budget_line SET status = ?").WillReturnResult(sqlmock.NewResult(0, 1))
@@ -159,13 +161,14 @@ func TestBudgetRoutes_ReadsAndWrites(t *testing.T) {
 	}
 
 	// Trip: 404 when missing.
-	tripCols := []string{"job", "email", "country", "start", "end", "status", "eng", "type", "cust", "year", "line", "sug", "src", "by", "rate", "has"}
+	tripCols := []string{"job", "email", "country", "start", "end", "status", "eng", "type", "cust", "year", "line", "sug", "src", "by", "rate", "has", "added", "ap", "reason", "by2", "at"}
 	tm.ExpectQuery("WHERE t.job_number = ?").WillReturnRows(sqlmock.NewRows(tripCols))
 	if rec = engagementServe(h, "GET", "/budgets/trips/TRV-404", ""); rec.Code != http.StatusNotFound {
 		t.Errorf("missing trip: %d %s", rec.Code, rec.Body)
 	}
 	tm.ExpectQuery("WHERE t.job_number = ?").WillReturnRows(sqlmock.NewRows(tripCols).
-		AddRow("TRV-1", "a@wso2.com", "Germany", "2027-01-18", "2027-01-22", "New", "1234", "Pre-Sale", "Acme", 2027, nil, nil, "NONE", nil, "2026-12-10", true))
+		AddRow("TRV-1", "a@wso2.com", "Germany", "2027-01-18", "2027-01-22", "New", "1234", "Pre-Sale", "Acme", 2027, nil, nil, "NONE", nil, "2026-12-10", true, nil, nil, nil, nil, nil))
+	tm.ExpectQuery("travel_agent_employee").WillReturnRows(sqlmock.NewRows([]string{"e"}))
 	if rec = engagementServe(h, "GET", "/budgets/trips/TRV-1", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"hasRow":true`) {
 		t.Errorf("trip: %d %s", rec.Code, rec.Body)
 	}

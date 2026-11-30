@@ -246,7 +246,9 @@ func (h *BudgetHandler) NeedsLine(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	resp, err := h.svc.NeedsLine(r.Context(), year, limit, offset)
+	q := r.URL.Query()
+	resp, err := h.svc.NeedsLine(r.Context(), year, limit, offset, domain.BudgetNeedsLineFilter{AllocationType: q.Get("allocationType"),
+		EngagementID: q.Get("engagementId"), Month: q.Get("month"), Search: q.Get("search")})
 	h.reply(w, r, resp, err)
 }
 
@@ -258,5 +260,47 @@ func (h *BudgetHandler) Ledger(w http.ResponseWriter, r *http.Request) {
 	}
 	q := r.URL.Query()
 	resp, err := h.svc.Ledger(r.Context(), domain.BudgetLedgerFilter{From: q.Get("from"), To: q.Get("to"), Unassigned: un})
+	h.reply(w, r, resp, err)
+}
+
+// Approvals handles GET /budgets/approvals?status=&lineIds=&limit=&offset=.
+// status is "decided" or (default) pending. lineIds, a comma list, limits the
+// lines; absent is every line.
+func (h *BudgetHandler) Approvals(w http.ResponseWriter, r *http.Request) {
+	limit, offset, ok := parsePagination(w, r)
+	if !ok {
+		return
+	}
+	q := r.URL.Query()
+	f := domain.BudgetApprovalFilter{Decided: strings.EqualFold(q.Get("status"), "decided"), Limit: limit, Offset: offset}
+	if raw, present := q["lineIds"]; present {
+		f.LineIDs = []int{}
+		for _, part := range strings.Split(strings.Join(raw, ","), ",") {
+			if part = strings.TrimSpace(part); part == "" {
+				continue
+			}
+			id, err := strconv.Atoi(part)
+			if err != nil || id <= 0 {
+				writeServiceError(w, r, &apierror.ValidationError{Msg: "lineIds must be positive integers"})
+				return
+			}
+			f.LineIDs = append(f.LineIDs, id)
+		}
+	}
+	resp, err := h.svc.Approvals(r.Context(), f)
+	h.reply(w, r, resp, err)
+}
+
+// DecideApproval handles POST /budgets/trips/{jobNumber}/approval.
+func (h *BudgetHandler) DecideApproval(w http.ResponseWriter, r *http.Request) {
+	job, ok := budgetPathText(w, r, "jobNumber")
+	if !ok {
+		return
+	}
+	var req domain.BudgetApprovalRequest
+	if !decodeRequest(w, r, &req) {
+		return
+	}
+	resp, err := h.svc.DecideApproval(r.Context(), job, req)
 	h.reply(w, r, resp, err)
 }

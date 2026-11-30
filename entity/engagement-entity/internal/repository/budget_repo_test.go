@@ -127,10 +127,10 @@ func TestBudgetUpdateAndRetireLine(t *testing.T) {
 
 func TestBudgetLines_FilterRetiredAndYear(t *testing.T) {
 	r, tm, _ := newBudgetRepo(t, false)
-	cols := []string{"id", "y", "code", "f", "s", "amt", "st", "so", "ub", "ua"}
+	cols := []string{"id", "y", "code", "f", "s", "amt", "st", "so", "ub", "ua", "ap"}
 	tm.ExpectQuery(re("WHERE 1 = 1 AND l.budget_year = ? AND l.status = ? ORDER BY l.sort_order, l.id")).
 		WithArgs(2027, "Active").
-		WillReturnRows(sqlmock.NewRows(cols).AddRow(7, 2027, "SALES_EU", "Sales", "EU", 75000.0, "Active", 40, nil, nil))
+		WillReturnRows(sqlmock.NewRows(cols).AddRow(7, 2027, "SALES_EU", "Sales", "EU", 75000.0, "Active", 40, nil, nil, 0))
 	tm.ExpectQuery(re("FROM budget_line_holder WHERE line_id IN (?) ORDER BY line_id, email")).WithArgs(7).
 		WillReturnRows(sqlmock.NewRows([]string{"line_id", "email"}).AddRow(7, "a@wso2.com").AddRow(7, "r@wso2.com"))
 	lines, err := r.Lines(context.Background(), 2027, false)
@@ -194,15 +194,17 @@ func TestBudgetEngagementLine_SetAndClear(t *testing.T) {
 }
 
 var budgetTripTestCols = []string{"job", "email", "country", "start", "end", "status", "eng", "type", "cust",
-	"year", "line", "sug", "src", "by", "rate", "has"}
+	"year", "line", "sug", "src", "by", "rate", "has", "added", "ap", "reason", "by2", "at"}
 
 func TestBudgetTrip_ReadsAndNotFound(t *testing.T) {
 	r, tm, _ := newBudgetRepo(t, false)
 	tm.ExpectQuery(re("WHERE t.job_number = ?")).WithArgs("TRV-1").WillReturnRows(sqlmock.NewRows(budgetTripTestCols).
 		AddRow("TRV-1", "a@wso2.com", "Germany", "2027-01-18", "2027-01-22", "New", "1234", "Pre-Sale", "Acme",
-			2027, nil, nil, "NONE", nil, "2026-12-10", true))
+			2027, nil, nil, "NONE", nil, "2026-12-10", true, "mgr@wso2.com", nil, nil, nil, nil))
+	tm.ExpectQuery(re("FROM travel AS t JOIN travel_agent_employee")).WithArgs("TRV-1").
+		WillReturnRows(sqlmock.NewRows([]string{"e"}).AddRow("agent@wso2.com"))
 	b, err := r.Trip(context.Background(), "TRV-1")
-	if err != nil || b.BudgetLineID != nil || b.BudgetYear == nil || *b.BudgetYear != 2027 || !b.HasRow || b.RateDate != "2026-12-10" {
+	if err != nil || b.BudgetLineID != nil || b.BudgetYear == nil || *b.BudgetYear != 2027 || !b.HasRow || b.RateDate != "2026-12-10" || len(b.AgentEmails) != 1 {
 		t.Fatalf("trip = %+v, err = %v", b, err)
 	}
 	tm.ExpectQuery(re("WHERE t.job_number = ?")).WillReturnRows(sqlmock.NewRows(budgetTripTestCols))
@@ -249,8 +251,8 @@ func TestBudgetNeedsLine_ExcludesCancelledAndCounts(t *testing.T) {
 		WithArgs(2027, 50, 0).
 		WillReturnRows(sqlmock.NewRows(budgetTripTestCols).
 			AddRow("TRV-1", "a@wso2.com", "Germany", "2027-01-18", "2027-01-22", "New", "1234", "Pre-Sale", "Acme",
-				2027, nil, nil, nil, nil, "2027-01-18", false))
-	items, total, err := r.NeedsLine(context.Background(), 2027, 50, 0)
+				2027, nil, nil, nil, nil, "2027-01-18", false, nil, nil, nil, nil, nil))
+	items, total, err := r.NeedsLine(context.Background(), 2027, 50, 0, domain.BudgetNeedsLineFilter{})
 	if err != nil || total != 12 || len(items) != 1 || items[0].HasRow || items[0].SuggestionSource != nil {
 		t.Fatalf("items = %+v, total = %d, err = %v", items, total, err)
 	}

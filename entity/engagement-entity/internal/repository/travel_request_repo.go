@@ -105,6 +105,9 @@ func travelWhere(f domain.TravelRequestSearch, withStatuses bool) (string, []any
 		b.WriteString(` AND DATE(t.end_date) <= ?`)
 		args = append(args, f.EndTo)
 	}
+	if cond := BudgetStatesWhere(f.BudgetStates); cond != "" {
+		b.WriteString(` AND ` + cond)
+	}
 	if s := strings.TrimSpace(f.Search); s != "" {
 		like := LikeContains(s)
 		b.WriteString(` AND (t.job_number LIKE ? OR t.traveller_email LIKE ? OR t.city LIKE ? OR t.country LIKE ?`)

@@ -142,3 +142,21 @@ func TestAllocationUpdate_ConfirmWritesTheTravelBudgetRow(t *testing.T) {
 	}
 	m.verify(t)
 }
+
+// With the approval columns a new trip on a line that needs approval starts Pending.
+func TestAllocationBulk_TravelBudgetStartsPendingWhenTheLineNeedsApproval(t *testing.T) {
+	withBudgetTables(t, true)
+	withBudgetApproval(t, true)
+	m := newAllocationMocks(t)
+	line, src := 7, "ALLOCATION_TYPE"
+	expectBulkToTravelInsert(m)
+	m.travel.ExpectExec(re("INSERT INTO travel_budget (")).WillReturnResult(sqlmock.NewResult(0, 1))
+	m.travel.ExpectExec(re("UPDATE travel_budget SET approval_status = (SELECT IF(l.approval_required = 1 AND EXISTS(")).
+		WithArgs("TRV-2027-02-0001").WillReturnResult(sqlmock.NewResult(0, 1))
+	m.travel.ExpectCommit()
+	m.alloc.ExpectCommit()
+	if _, err := m.repo.Bulk(context.Background(), budgetBulkRequest(&domain.AllocationTravelBudget{BudgetLineID: &line, SuggestionSource: &src})); err != nil {
+		t.Fatal(err)
+	}
+	m.verify(t)
+}

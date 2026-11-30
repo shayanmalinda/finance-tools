@@ -109,9 +109,12 @@ type AllocationEmailData struct {
 	ClearanceStatus     string
 	PrevClearanceStatus string
 	TravelRequired      bool
-	StartDate           string
-	EndDate             string
-	AllocationComment   string
+	// BudgetApproval: the trip's budget line needs its owners' approval, which
+	// the Travel Team is told is pending.
+	BudgetApproval    bool
+	StartDate         string
+	EndDate           string
+	AllocationComment string
 	// ConsultantName is the consultant's first name for the greeting ("" when unknown).
 	ConsultantName string
 	// Actor is the user who made the change; always a recipient.
@@ -223,6 +226,9 @@ func AllocationMessage(d AllocationEmailData, g AllocationEmailGroups) Message {
 		action = "Allocation Confirmed"
 		if d.TravelRequired {
 			description = who + " is confirmed for this " + what + ". Arrange the travel."
+			if d.BudgetApproval {
+				description += " Travel booking waits for budget approval."
+			}
 			to, toName, toRoles = []string{g.TravelGroup}, "Travel Team", []string{"the travel team"}
 			label, link = "Review Travel Requests", strings.TrimRight(g.AppBaseURL, "/")+"/finance/engagement-app/travel-requests/new"
 			if strings.TrimSpace(g.TravelGroup) == "" {

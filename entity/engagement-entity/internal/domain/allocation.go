@@ -122,6 +122,9 @@ type AllocationTravelRef struct {
 	AllocationID   string  `json:"allocationId"`
 	TravellerEmail string  `json:"travellerEmail"`
 	Status         *string `json:"status"`
+	// ApprovalStatus is the trip's budget approval (Pending, Approved,
+	// Rejected), left out when none or before the v1.2.2 columns exist.
+	ApprovalStatus *string `json:"approvalStatus,omitempty"`
 }
 
 // AllocationRecord is one allocation row: an engagement allocation (with
@@ -185,6 +188,9 @@ type AllocationSearchRequest struct {
 	StartFrom string `json:"startFrom"`
 	EndTo     string `json:"endTo"`
 	Search    string `json:"search"`
+	// BudgetStates keeps allocations that have a trip whose budget is in any
+	// of these states (see domain.BudgetState*).
+	BudgetStates []string `json:"budgetStates,omitempty"`
 	// Today orders current allocations (ending today or later) first.
 	Today string `json:"today"`
 	// Sort is one column sort (id, consultant, engagement, type, startDate,

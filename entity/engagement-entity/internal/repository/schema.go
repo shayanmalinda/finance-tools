@@ -88,3 +88,32 @@ func DetectBudgetTables(ctx context.Context, db *sql.DB) (bool, error) {
 var ErrBudgetNoTables = &apierror.ServiceUnavailableError{
 	Msg: "Travel budget tables do not exist yet: run Resources/travelapp_table_update_v1.2.0.sql",
 }
+
+// budgetApproval: whether the budget owner approval columns exist (v1.2.2,
+// set at startup). Without them no trip needs approval and the approval
+// fields read as empty.
+var budgetApproval atomic.Bool
+
+// SetBudgetApproval records whether the columns exist.
+func SetBudgetApproval(present bool) { budgetApproval.Store(present) }
+
+// HasBudgetApproval reports whether the columns exist.
+func HasBudgetApproval() bool { return budgetApproval.Load() }
+
+// DetectBudgetApproval reads information_schema for budget_line.approval_required
+// and travel_budget.approval_status.
+func DetectBudgetApproval(ctx context.Context, db *sql.DB) (bool, error) {
+	var n int
+	err := db.QueryRowContext(ctx, `SELECT COUNT(*) FROM information_schema.columns
+		WHERE table_schema = DATABASE() AND ((table_name = 'budget_line' AND column_name = 'approval_required')
+			OR (table_name = 'travel_budget' AND column_name = 'approval_status'))`).Scan(&n)
+	if err != nil {
+		return false, fmt.Errorf("detect budget approval columns: %w", err)
+	}
+	return n == 2, nil
+}
+
+// ErrBudgetNoApproval refuses an approval call before v1.2.2 has run.
+var ErrBudgetNoApproval = &apierror.ServiceUnavailableError{
+	Msg: "Budget approval columns do not exist yet: run Resources/travelapp_table_update_v1.2.2.sql",
+}

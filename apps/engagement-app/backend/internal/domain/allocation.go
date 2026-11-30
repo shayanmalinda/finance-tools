@@ -46,6 +46,12 @@ type AllocationActions struct {
 type AllocationTravelRequest struct {
 	JobNumber string `json:"jobNumber"`
 	CanOpen   bool   `json:"canOpen"`
+	// BudgetApproval is the trip's budget approval (Pending, Approved,
+	// Rejected). Only while travel budgets are on.
+	BudgetApproval string `json:"budgetApproval,omitempty"`
+	// CanChooseBudgetLine: the trip is Rejected and the caller may allocate
+	// this engagement, so they can choose another budget line.
+	CanChooseBudgetLine bool `json:"canChooseBudgetLine,omitempty"`
 }
 
 // Allocation is an engagement allocation (openapi Allocation).
@@ -94,9 +100,12 @@ type AllocationListFilter struct {
 	ClearanceStatuses []string
 	Consultants       []string
 	AllocationTypes   []string
-	TravelRequired    *bool
-	StartFrom         string
-	EndTo             string
+	// Budget keeps allocations with a trip in these budget states (see
+	// TravelListQuery.Budget). Same conditions.
+	Budget         []string
+	TravelRequired *bool
+	StartFrom      string
+	EndTo          string
 	// Sort is one of AllocationSorts; empty or unknown keeps the
 	// current-first order.
 	Sort   string
