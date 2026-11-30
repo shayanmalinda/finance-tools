@@ -2744,6 +2744,32 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '503': { $ref: '#/components/responses/ServiceUnavailable' }
 
+  /budgets/region-rules:
+    get:
+      tags: [Budgets]
+      summary: Funding region to Sales line rules (the customer engagement form suggests the region's line)
+      operationId: listBudgetRegionRules
+      x-privileges: { allocations: [6, 11, 12, 15, 16, 20, 21, 23, 25, 27, 30, 32, 33], travel: [1, 4, 5, 6, 29, 35] }
+      responses:
+        '200':
+          description: Rules. A region ending in * is a prefix, a null subRegion matches any, a null lineCode means no line.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [rules]
+                properties:
+                  rules:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        region: { type: string }
+                        subRegion: { type: string, nullable: true }
+                        lineCode: { type: string, nullable: true }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
   /budgets/allocation-type-rules/{allocationTypeId}:
     put:
       tags: [Budgets]
@@ -4007,7 +4033,7 @@ components:
         engagementScope: { type: string }
         comments: { type: string }
         tentativeDates: { type: boolean, description: 'Tentative Dates (customer engagements, legacy checkbox). Paid types (2, 6, 7) take it from the line item''s isTentativeDates; the request value is ignored.' }
-        budgetLineCode: { type: string, description: 'Optional, ignored unless BUDGETS_ENABLED. Travel budget line code of every trip on the engagement. Types 1 and 5 only. Unknown code is 400.' }
+        budgetLineCode: { type: string, description: 'Optional, ignored unless BUDGETS_ENABLED. Travel budget line code of every trip on the engagement. Every engagement type (internal, marketing event and customer). Unknown code is 400.' }
     EngagementUpdate:
       type: object
       description: Only the fields sent are changed.
@@ -4020,7 +4046,7 @@ components:
         engagementScope: { type: string }
         comments: { type: string }
         tentativeDates: { type: boolean, description: Customer engagements. }
-        budgetLineCode: { type: string, description: 'Optional, ignored unless BUDGETS_ENABLED. Types 1 and 5 only. "" clears the line, absent leaves it.' }
+        budgetLineCode: { type: string, description: 'Optional, ignored unless BUDGETS_ENABLED. Every engagement type. "" clears the line, absent leaves it.' }
         startDate: { type: string, format: date }
         endDate: { type: string, format: date }
         description: { type: string }

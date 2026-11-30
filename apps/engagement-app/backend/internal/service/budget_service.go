@@ -66,6 +66,7 @@ type BudgetScreen interface {
 	UpdateLine(ctx context.Context, p domain.Perms, id int, in domain.BudgetLineInput) (domain.BudgetLine, error)
 	RetireLine(ctx context.Context, p domain.Perms, id int) error
 	AllocationTypeRules(ctx context.Context) ([]domain.BudgetAllocationTypeRule, error)
+	RegionRules(ctx context.Context) ([]domain.BudgetRegionRule, error)
 	SaveAllocationTypeRule(ctx context.Context, p domain.Perms, allocationTypeID int, in domain.BudgetRuleInput) (domain.BudgetAllocationTypeRule, error)
 	NeedsLine(ctx context.Context, p domain.Perms, year, limit, offset int, f engagemententity.NeedsLineFilter) (domain.Page[domain.NeedsLineItem], error)
 	SetTripLine(ctx context.Context, p domain.Perms, jobNumber string, lineID *int) (domain.TripBudgetView, error)
@@ -637,13 +638,11 @@ func (s *BudgetService) suggest(ctx context.Context, eng engagemententity.Alloca
 			byCode[lines[i].Code] = &lines[i]
 		}
 	}
-	if eng.EngagementTypeID == domain.EngagementTypeInternal || eng.EngagementTypeID == domain.EngagementTypeMarketing {
-		code, err := s.entity.BudgetEngagementLine(ctx, eng.ID)
-		if err != nil {
-			return budgetSuggestion{}, err
-		}
-		in.EngagementLine = engagementVal(code)
+	engLine, err := s.entity.BudgetEngagementLine(ctx, eng.ID)
+	if err != nil {
+		return budgetSuggestion{}, err
 	}
+	in.EngagementLine = engagementVal(engLine)
 	rules, err := s.typeRules(ctx)
 	if err != nil {
 		return budgetSuggestion{}, err

@@ -164,6 +164,16 @@ func (h *BudgetHandler) AllocationTypeRules(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, domain.BudgetAllocationTypeRules{Rules: items})
 }
 
+// RegionRules handles GET /budgets/region-rules.
+func (h *BudgetHandler) RegionRules(w http.ResponseWriter, r *http.Request) {
+	items, err := h.svc.RegionRules(r.Context())
+	if err != nil {
+		writeServiceError(w, r, err)
+		return
+	}
+	writeJSON(w, domain.BudgetRegionRules{Rules: items})
+}
+
 // SaveAllocationTypeRule handles PUT /budgets/allocation-type-rules/{allocationTypeId}.
 func (h *BudgetHandler) SaveAllocationTypeRule(w http.ResponseWriter, r *http.Request) {
 	p, ok := permsFrom(w, r)

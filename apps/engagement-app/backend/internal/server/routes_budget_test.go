@@ -67,6 +67,14 @@ func (budgetRouteEntity) BudgetAllocationTypeRules(context.Context) ([]engagemen
 	return nil, nil
 }
 
+func (budgetRouteEntity) BudgetRegionRules(context.Context) ([]engagemententity.BudgetRegionRule, error) {
+	return []engagemententity.BudgetRegionRule{{Region: "EU"}}, nil
+}
+
+func (budgetRouteEntity) BudgetEngagementLine(context.Context, string) (*string, error) {
+	return nil, nil
+}
+
 func (budgetRouteEntity) AllocationTypes(context.Context, engagemententity.AllocationTypeFilter) ([]engagemententity.AllocationType, error) {
 	return nil, nil
 }
@@ -109,6 +117,7 @@ var budgetRoutes = []struct{ method, path, body string }{
 	{http.MethodPut, "/travel-requests/TRV-2027-01-0001/budget-line", `{"budgetLineId":1}`},
 	{http.MethodGet, "/budgets/approvals", ""},
 	{http.MethodPost, "/budgets/trips/TRV-2027-01-0001/approval", `{"decision":"Approved"}`},
+	{http.MethodGet, "/budgets/region-rules", ""},
 }
 
 func TestBudgetRoutes_OffRegistersNothing(t *testing.T) {
@@ -159,6 +168,9 @@ func TestBudgetRoutes_Gates(t *testing.T) {
 	}
 	if got := status(allocator, http.MethodGet, "/budgets/lines", ""); got != http.StatusOK {
 		t.Errorf("allocator lines = %d", got)
+	}
+	if got := status(allocator, http.MethodGet, "/budgets/region-rules", ""); got != http.StatusOK {
+		t.Errorf("allocator region rules = %d", got)
 	}
 	if got := status(allocator, http.MethodGet, "/budgets/summary", ""); got != http.StatusForbidden {
 		t.Errorf("allocator summary = %d", got)

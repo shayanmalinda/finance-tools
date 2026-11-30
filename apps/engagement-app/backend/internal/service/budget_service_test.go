@@ -333,6 +333,20 @@ func TestBudgetLineValidation(t *testing.T) {
 	}
 }
 
+// The line set on a customer engagement wins over the allocation type's rule (rule 1).
+func TestBudgetPreview_CustomerEngagementLine(t *testing.T) {
+	f := summaryFake()
+	f.engagement.EngagementTypeID = 2
+	f.engagement.FundingSources = []engagemententity.AllocationFundingSource{{Region: sp("EU"), Percentage: fp(100)}}
+	f.engagement.AllocationTypeID = ip(13) // REGION
+	f.engLine = map[string]string{f.engagement.ID: "SALES_APAC"}
+	svc := newBudgetSvc(f, &budgetRates{rate: 300}, &allocFakeSender{}, time.Minute)
+	pv, err := svc.Preview(context.Background(), BudgetPreviewQuery{EngagementID: f.engagement.ID, TravellerEmail: "jane@wso2.com", StartDate: "2027-02-01", EndDate: "2027-02-05"})
+	if err != nil || pv.Source != "ENGAGEMENT" || pv.Suggested == nil || pv.Suggested.Code != "SALES_APAC" {
+		t.Fatalf("preview = %+v %v", pv, err)
+	}
+}
+
 func TestBudgetPreview(t *testing.T) {
 	f := summaryFake()
 	// Five Germany trips make a country median in the typical window.

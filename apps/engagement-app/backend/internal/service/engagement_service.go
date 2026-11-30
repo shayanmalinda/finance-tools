@@ -123,9 +123,9 @@ func NewEngagementService(entity EngagementEntityAPI, refs ReferenceService, sal
 }
 
 // budgetKind reports whether the engagement's travel budget line applies: it
-// is set on internal engagements and marketing events only.
+// can be set on every engagement type (internal, marketing event and customer).
 func budgetKind(typeID int) bool {
-	return typeID == domain.EngagementTypeInternal || typeID == domain.EngagementTypeMarketing
+	return typeID > 0
 }
 
 // fillBudgetLine adds the engagement's travel budget line to its page (null

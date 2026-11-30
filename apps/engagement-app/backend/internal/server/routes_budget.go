@@ -82,6 +82,11 @@ func registerBudgetRoutes(a *area) {
 	a.handle("PUT /budgets/lines/{id}", adminGate, h.UpdateLine)
 	a.handle("DELETE /budgets/lines/{id}", adminGate, h.RetireLine)
 	a.handle("GET /budgets/allocation-type-rules", domain.Gate{domain.AppAllocations: {23, 25}, domain.AppTravel: {29}}, h.AllocationTypeRules)
+	// Customer engagement forms suggest the region's Sales line: same readers as the lines.
+	a.handle("GET /budgets/region-rules", domain.Gate{
+		domain.AppAllocations: {6, 11, 12, 15, 16, 20, 21, 23, 25, 27, 30, 32, 33},
+		domain.AppTravel:      {1, 4, 5, 6, 29, 35},
+	}, h.RegionRules)
 	a.handle("PUT /budgets/allocation-type-rules/{allocationTypeId}", adminGate, h.SaveAllocationTypeRule)
 	a.handle("GET /budgets/needs-line", viewGate, h.NeedsLine)
 	a.handle("GET /budgets/approvals", ownerGate, h.Approvals)

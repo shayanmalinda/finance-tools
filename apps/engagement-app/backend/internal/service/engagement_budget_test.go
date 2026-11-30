@@ -54,15 +54,17 @@ func TestEngagementCreate_BudgetLineCode(t *testing.T) {
 	if _, err := svc.Create(context.Background(), admin, in); !isAllocValidation(err, "Choose a valid travel budget line.") {
 		t.Errorf("unknown code: %v", err)
 	}
-	// Customer engagements ignore the field and show null.
+	// Customer engagements store the line like the other types.
 	cust := domain.EngagementCreate{EngagementTypeID: 6, AccountID: "001A", OpportunityID: "006A", OpportunityLineItemID: "00kA",
 		AllocationTypeID: 60, Nature: "On-site", Country: "United States of America", Address: "1 Main St", BusinessUnit: "Marketing",
 		ProductUnit: "Brand", SalesSubRegion: "LK", CustomerContact: "Dana", StartDate: "2026-01-01", EndDate: "2026-01-02", BudgetLineCode: sp("GA_BOARD")}
 	delete(bf.engLine, "E09999")
 	d, err = svc.Create(context.Background(), engagementPerms("consultant@wso2.com", engagementCustMgr, nil), cust)
-	if err != nil || len(bf.engLine) != 0 || d.BudgetLine == nil {
+	cline, _ := d.BudgetLine.(*domain.EngagementBudgetLine)
+	if err != nil || bf.engLine["E09999"] != "GA_BOARD" || cline == nil || cline.Code != "GA_BOARD" {
 		t.Errorf("customer: %v %v %+v", err, bf.engLine, d.BudgetLine)
 	}
+	delete(bf.engLine, "E09999")
 	// Off: the field is ignored and the page has no budgetLine.
 	off := engagementBudgetService(engagementTestEntity(), nil)
 	in.BudgetLineCode = sp("GA_BOARD")
