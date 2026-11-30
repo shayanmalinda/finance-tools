@@ -81,7 +81,8 @@ func registerBudgetRoutes(a *area) {
 	a.handleIdem("POST /budgets/lines", adminGate, h.CreateLine)
 	a.handle("PUT /budgets/lines/{id}", adminGate, h.UpdateLine)
 	a.handle("DELETE /budgets/lines/{id}", adminGate, h.RetireLine)
-	a.handle("GET /budgets/allocation-type-rules", domain.Gate{domain.AppAllocations: {23, 25}, domain.AppTravel: {29}}, h.AllocationTypeRules)
+	// The mapping holds no amounts: engagement creators and editors read it for the form suggestion.
+	a.handle("GET /budgets/allocation-type-rules", domain.Gate{domain.AppAllocations: {2, 4, 5, 7, 11, 12, 14, 17, 23, 25}, domain.AppTravel: {29}}, h.AllocationTypeRules)
 	// Customer engagement forms suggest the region's Sales line: same readers as the lines.
 	a.handle("GET /budgets/region-rules", domain.Gate{
 		domain.AppAllocations: {6, 11, 12, 15, 16, 20, 21, 23, 25, 27, 30, 32, 33},
