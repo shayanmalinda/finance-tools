@@ -61,6 +61,9 @@ func budgetListStates(p domain.Perms, on bool, in []string) ([]string, error) {
 
 // budgetHoldMessage is what a travel agent is told while a trip is held.
 func budgetHoldMessage(hold string) string {
+	if hold == domain.BudgetHoldNoLine {
+		return "This travel request has no budget line yet, so it cannot be updated."
+	}
 	if hold == domain.BudgetApprovalRejected {
 		return "The budget for this travel request was rejected, so it cannot be updated."
 	}
@@ -70,6 +73,9 @@ func budgetHoldMessage(hold string) string {
 // budgetAssignMessage is what the Travel Team is told when assigning a Travel
 // Agent to a held trip.
 func budgetAssignMessage(hold string) string {
+	if hold == domain.BudgetHoldNoLine {
+		return "This trip has no budget line yet. Set its budget line first."
+	}
 	if hold == domain.BudgetApprovalRejected {
 		return "This trip's budget was rejected. Choose another budget line first."
 	}
@@ -388,8 +394,9 @@ func (s *BudgetService) sendApproval(ctx context.Context, kind string, t email.B
 }
 
 // ApprovalHold is Pending or Rejected while the trip's budget approval stops a
-// travel agent from acting on it, else "". A trip with no approval record, or a
-// record that cannot be read, holds nothing.
+// travel agent from acting on it, and NoLine while a trip in a budget year has
+// no budget line (no line, no booking). Else "". A trip outside every budget
+// year, or a record that cannot be read, holds nothing.
 func (s *BudgetService) ApprovalHold(ctx context.Context, jobNumber string) string {
 	tb, err := s.entity.BudgetTrip(ctx, jobNumber)
 	if err != nil {
@@ -401,7 +408,28 @@ func (s *BudgetService) ApprovalHold(ctx context.Context, jobNumber string) stri
 	if st := allocStr(tb.ApprovalStatus); st == domain.BudgetApprovalPending || st == domain.BudgetApprovalRejected {
 		return st
 	}
+	if tb.BudgetLineID == nil && s.inBudgetYear(ctx, tb) {
+		return domain.BudgetHoldNoLine
+	}
 	return ""
+}
+
+// inBudgetYear reports whether the trip has, or should have, a budget row: it
+// carries a budget year, or its start date falls in one. Unreadable years fail open.
+func (s *BudgetService) inBudgetYear(ctx context.Context, tb engagemententity.BudgetTrip) bool {
+	if tb.BudgetYear != nil {
+		return true
+	}
+	if tb.StartDate == nil {
+		return false
+	}
+	years, err := s.years(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "budget hold: years not read", "job", tb.JobNumber, "err", err)
+		return false
+	}
+	_, ok := budgetYearFor(years, *tb.StartDate)
+	return ok
 }
 
 // ownedSummary is the summary cut down to the lines the caller owns, for

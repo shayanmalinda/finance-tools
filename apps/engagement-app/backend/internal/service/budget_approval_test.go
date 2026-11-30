@@ -382,6 +382,59 @@ func TestBudgetApproval_HoldWhilePendingOrRejected(t *testing.T) {
 	}
 }
 
+// No line, no booking: a trip in a budget year without a line is held, a trip
+// outside every year (or with a line, or approved) is not.
+func TestBudgetApproval_HoldWhenNoBudgetLine(t *testing.T) {
+	f := approvalFake()
+	svc := newBudgetSvc(f, nil, &allocFakeSender{}, 0)
+	ctx := context.Background()
+	set := func(mut func(*engagemententity.BudgetTrip)) string {
+		tr := f.trips["TRV-1"]
+		tr.ApprovalStatus = nil
+		mut(&tr)
+		f.trips["TRV-1"] = tr
+		return svc.ApprovalHold(ctx, "TRV-1")
+	}
+	// Row with a year and no line.
+	if h := set(func(tr *engagemententity.BudgetTrip) { tr.BudgetLineID = nil }); h != "NoLine" {
+		t.Errorf("row, no line = %q, want NoLine", h)
+	}
+	// No row, start date inside a budget year.
+	if h := set(func(tr *engagemententity.BudgetTrip) { tr.BudgetLineID, tr.BudgetYear = nil, nil }); h != "NoLine" {
+		t.Errorf("no row, in year = %q, want NoLine", h)
+	}
+	// No row, before the first budget year: as today.
+	if h := set(func(tr *engagemententity.BudgetTrip) {
+		tr.BudgetLineID, tr.BudgetYear, tr.StartDate = nil, nil, sp("2026-03-01")
+	}); h != "" {
+		t.Errorf("no row, before first year = %q, want none", h)
+	}
+	// A line is set and nothing is pending: free.
+	if h := set(func(tr *engagemententity.BudgetTrip) { one := 1; tr.BudgetLineID = &one }); h != "" {
+		t.Errorf("with line = %q, want none", h)
+	}
+}
+
+// The Travel Team cannot assign the Travel Agent to a trip without a budget line (409).
+func TestTravelAgentAssignmentNeedsBudgetLine(t *testing.T) {
+	ctx := context.Background()
+	f := newTravelFixture(travelTrip(domain.TravelStatusNew, nil))
+	f.svc = NewTravelService(f.entity, travelFakeHR{}, f.mail, TravelOptions{Now: travelNow, Budgets: holdHooks{hold: domain.BudgetHoldNoLine}})
+	_, err := f.svc.Update(ctx, travelTeam, "TRV-2026-10-1246", domain.TravelRequestUpdate{
+		Status: travelP("In Progress"), Agency: travelP("Acorn Travels"), Visa: travelP("301")})
+	if !travelIs[*apierror.ConflictError](err) || err.Error() != "This trip has no budget line yet. Set its budget line first." {
+		t.Errorf("assign err = %v, want 409 no budget line", err)
+	}
+	// An already-assigned agent is held with a 403.
+	agency := 2
+	g := newTravelFixture(travelTrip(domain.TravelStatusInProgress, &agency))
+	g.svc = NewTravelService(g.entity, travelFakeHR{}, g.mail, TravelOptions{Now: travelNow, Budgets: holdHooks{hold: domain.BudgetHoldNoLine}})
+	onHold := domain.TravelStatusOnHold
+	if _, err := g.svc.Update(ctx, travelAgent(), "TRV-2026-10-1246", domain.TravelRequestUpdate{Status: &onHold}); !travelIs[*apierror.ForbiddenError](err) {
+		t.Errorf("agent err = %v, want 403", err)
+	}
+}
+
 // The Budget filter of the lists applies only with budgets on and to people who may view budgets.
 func TestBudgetListStates(t *testing.T) {
 	in := []string{"pending", "notSet"}

@@ -47,6 +47,9 @@ const (
 	BudgetApprovalPending  = "Pending"
 	BudgetApprovalApproved = "Approved"
 	BudgetApprovalRejected = "Rejected"
+	// BudgetHoldNoLine is the hold of a trip in a budget year that has no
+	// budget line yet. It is not an approval status.
+	BudgetHoldNoLine = "NoLine"
 )
 
 // Budget line statuses.
