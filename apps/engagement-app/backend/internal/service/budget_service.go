@@ -38,6 +38,7 @@ import (
 // Engagement Entity.
 type BudgetEntityAPI interface {
 	engagemententity.BudgetAPI
+	engagemententity.AuditAPI
 	AllocationEngagement(ctx context.Context, id string) (engagemententity.AllocationEngagement, error)
 	AllocationTypes(ctx context.Context, f engagemententity.AllocationTypeFilter) ([]engagemententity.AllocationType, error)
 }
@@ -1099,16 +1100,14 @@ func (s *BudgetService) SetTripLine(ctx context.Context, p domain.Perms, jobNumb
 			return domain.TripBudgetView{}, &apierror.ForbiddenError{Msg: "Ask the Travel Team to choose a line that needs no approval."}
 		}
 	}
-	if allocStr(before.ApprovalStatus) == domain.BudgetApprovalRejected {
-		// The entity resets the decision on a line change: keep it in the log.
-		slog.InfoContext(ctx, "budget line changed after rejection", "job", jobNumber, "by", p.Email, "previousLine", before.BudgetLineID,
-			"newLine", lineID, "rejectedBy", allocStr(before.ApprovalDecidedBy), "rejectedAt", allocStr(before.ApprovalDecidedAt), "reason", allocStr(before.ApprovalReason))
-	}
 	tb, err := s.entity.SetBudgetTrip(ctx, jobNumber, lineID, p.Email)
 	if err != nil {
 		return domain.TripBudgetView{}, err
 	}
 	s.dropCache()
+	if allocStr(before.ApprovalStatus) == domain.BudgetApprovalRejected {
+		s.auditLineChange(ctx, p, before, lineID)
+	}
 	if allocStr(tb.ApprovalStatus) == domain.BudgetApprovalPending && tb.BudgetLineID != nil &&
 		(before.BudgetLineID == nil || *before.BudgetLineID != *tb.BudgetLineID) {
 		// A line assigned to a trip that had none, or chosen after a rejection,
@@ -1126,6 +1125,23 @@ func (s *BudgetService) SetTripLine(ctx context.Context, p domain.Perms, jobNumb
 		return *v, nil
 	}
 	return domain.TripBudgetView{JobNumber: tb.JobNumber, Source: domain.BudgetSourceNone, CanEdit: true, Approval: approvalView(tb)}, nil
+}
+
+// auditLineChange records the rejection that a line change wipes (who, when,
+// why, the old and the new line) in the audit trail. Emails and the reason are
+// kept out of the application log: the log line has the job and line ids only.
+func (s *BudgetService) auditLineChange(ctx context.Context, p domain.Perms, before engagemententity.BudgetTrip, lineID *int) {
+	slog.InfoContext(ctx, "budget line changed after rejection", "job", before.JobNumber, "previousLine", before.BudgetLineID, "newLine", lineID)
+	goSafe(ctx, &s.bg, nil, func() {
+		actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		e := domain.AuditEvent{Action: "budget_line_changed_after_rejection", EntityType: "travel_request", EntityID: before.JobNumber,
+			Metadata: map[string]any{"changedBy": p.Email, "previousLineId": before.BudgetLineID, "newLineId": lineID,
+				"rejectedBy": allocStr(before.ApprovalDecidedBy), "rejectedAt": allocStr(before.ApprovalDecidedAt), "reason": allocStr(before.ApprovalReason)}}
+		if err := s.entity.RecordAuditEvent(actx, e); err != nil {
+			slog.ErrorContext(actx, "budget audit event not recorded", "job", before.JobNumber, "err", err)
+		}
+	})
 }
 
 // lineNeedsApproval is true when the line requires approval and has an owner.

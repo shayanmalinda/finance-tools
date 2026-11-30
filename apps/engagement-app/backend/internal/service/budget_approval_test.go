@@ -17,8 +17,10 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -121,10 +123,22 @@ func TestBudgetApproval_RejectKeepsTheTripAndTheAllocatorPicksAnotherLine(t *tes
 		t.Fatalf("wrong allocate rule: %v, want 403", err)
 	}
 	other := domain.Perms{Email: "other@wso2.com", Alloc: domain.NewPrivilegeSet([]int{6}), Travel: domain.NewPrivilegeSet(nil)}
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	defer slog.SetDefault(prev)
 	if v, err := svc.SetTripLine(ctx, other, "TRV-1", ip(3)); err != nil || v.Approval == nil || v.Approval.Status != "Pending" {
 		t.Fatalf("other allocator: %+v, %v", v, err)
 	}
 	svc.wait()
+	// The rejection the change wipes goes to the audit trail, not to the log.
+	if len(f.audits) != 1 || f.audits[0].Action != "budget_line_changed_after_rejection" || f.audits[0].EntityID != "TRV-1" ||
+		f.audits[0].Metadata["reason"] != "Over budget" || f.audits[0].Metadata["rejectedBy"] != "owner1@wso2.com" || f.audits[0].Metadata["changedBy"] != "other@wso2.com" {
+		t.Errorf("audit = %+v", f.audits)
+	}
+	if out := logs.String(); !strings.Contains(out, "TRV-1") || strings.Contains(out, "@") || strings.Contains(out, "Over budget") {
+		t.Errorf("log carries more than the job and line ids: %s", out)
+	}
 	// The new line's owners are asked with the "changed after rejection" variant: the previous line and the reason, CC the allocator and the Travel Team.
 	if len(snd.sent) != 2 || snd.sent[1].Subject != "[Engagement App] Budget Approval Needed: line changed after rejection by other@wso2.com" ||
 		strings.Join(snd.sent[1].To, ",") != "owner3@wso2.com" || strings.Join(snd.sent[1].CC, ",") != "alloc@wso2.com,other@wso2.com,travel@example.com" ||

@@ -30,6 +30,7 @@ import (
 // budgetFake is an in-memory entity implementing section 2 of the design.
 type budgetFake struct {
 	engagemententity.Client
+	audits      []domain.AuditEvent
 	mu          sync.Mutex
 	years       []engagemententity.BudgetYear
 	lines       []engagemententity.BudgetLine
@@ -289,4 +290,11 @@ func budgetPerms(travel ...int) domain.Perms {
 func budgetAdminPerms() domain.Perms {
 	return domain.Perms{Email: "admin@wso2.com", Alloc: domain.NewPrivilegeSet([]int{23}), Travel: domain.NewPrivilegeSet([]int{29}),
 		AllocRoles: []string{domain.AllocationsSuperAdminGroup}, TravelRoles: []string{domain.TravelSuperAdminGroup}}
+}
+
+func (f *budgetFake) RecordAuditEvent(_ context.Context, e domain.AuditEvent) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.audits = append(f.audits, e)
+	return nil
 }
